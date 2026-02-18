@@ -32,6 +32,7 @@ type MeshViewportProps = {
   shading: ShadingMode;
   rotationX: number;
   rotationY: number;
+  cameraRadiusScale: number;
   fitRequestKey: number;
 };
 
@@ -215,27 +216,38 @@ function buildRenderData(
   };
 }
 
-function AutoFitCamera({
+function OrbitCamera({
   center,
   radius,
+  rotationX,
+  rotationY,
+  cameraRadiusScale,
   fitRequestKey
 }: {
   center: Vector3;
   radius: number;
+  rotationX: number;
+  rotationY: number;
+  cameraRadiusScale: number;
   fitRequestKey: number;
 }): null {
   const { camera, size } = useThree();
 
   useEffect(() => {
     const margin = 1.1;
-    const direction = new Vector3(1, 0.8, 1).normalize();
     const paddedRadius = Math.max(radius * margin, 0.01);
+    const orbitScale = Math.max(1, cameraRadiusScale);
+    const yaw = MathUtils.degToRad(rotationY);
+    const pitch = MathUtils.degToRad(MathUtils.clamp(rotationX, -90, 90));
+    const cosPitch = Math.cos(pitch);
+    const direction = new Vector3(Math.sin(yaw) * cosPitch, Math.sin(pitch), Math.cos(yaw) * cosPitch).normalize();
 
     if (camera instanceof PerspectiveCamera) {
       const fovRadians = MathUtils.degToRad(camera.fov || 50);
-      const distance = paddedRadius / Math.sin(Math.max(fovRadians / 2, 0.01));
+      const fitDistance = paddedRadius / Math.sin(Math.max(fovRadians / 2, 0.01));
+      const distance = fitDistance * orbitScale;
       camera.position.copy(center.clone().add(direction.multiplyScalar(distance)));
-      camera.near = 0.01;
+      camera.near = Math.max(0.01, distance - paddedRadius * 2.2);
       camera.far = Math.max(1000, distance + paddedRadius * 20);
       camera.lookAt(center);
       camera.updateProjectionMatrix();
@@ -244,17 +256,18 @@ function AutoFitCamera({
 
     if (camera instanceof OrthographicCamera) {
       const aspect = size.width > 0 && size.height > 0 ? size.width / size.height : 1;
-      camera.top = paddedRadius;
-      camera.bottom = -paddedRadius;
-      camera.right = paddedRadius * aspect;
-      camera.left = -paddedRadius * aspect;
+      const orthoHalfHeight = paddedRadius * orbitScale;
+      camera.top = orthoHalfHeight;
+      camera.bottom = -orthoHalfHeight;
+      camera.right = orthoHalfHeight * aspect;
+      camera.left = -orthoHalfHeight * aspect;
       camera.near = 0.01;
-      camera.far = Math.max(1000, paddedRadius * 40);
+      camera.far = Math.max(1000, paddedRadius * 60);
       camera.position.copy(center.clone().add(direction.multiplyScalar(paddedRadius * 3)));
       camera.lookAt(center);
       camera.updateProjectionMatrix();
     }
-  }, [camera, center, fitRequestKey, radius, size.height, size.width]);
+  }, [camera, cameraRadiusScale, center, fitRequestKey, radius, rotationX, rotationY, size.height, size.width]);
 
   return null;
 }
@@ -265,6 +278,7 @@ function MeshScene({
   shading,
   rotationX,
   rotationY,
+  cameraRadiusScale,
   fitRequestKey
 }: {
   renderData: RenderData;
@@ -272,15 +286,22 @@ function MeshScene({
   shading: ShadingMode;
   rotationX: number;
   rotationY: number;
+  cameraRadiusScale: number;
   fitRequestKey: number;
 }): JSX.Element {
   const side = culling === 'none' ? DoubleSide : culling === 'front' ? BackSide : FrontSide;
-  const rotation: [number, number, number] = [MathUtils.degToRad(rotationX), MathUtils.degToRad(rotationY), 0];
 
   return (
     <>
       <color attach="background" args={['#f8fafc']} />
-      <AutoFitCamera center={renderData.center} radius={renderData.radius} fitRequestKey={fitRequestKey} />
+      <OrbitCamera
+        center={renderData.center}
+        radius={renderData.radius}
+        rotationX={rotationX}
+        rotationY={rotationY}
+        cameraRadiusScale={cameraRadiusScale}
+        fitRequestKey={fitRequestKey}
+      />
 
       {shading !== 'unlit' ? (
         <>
@@ -289,30 +310,28 @@ function MeshScene({
         </>
       ) : null}
 
-      <group rotation={rotation}>
-        {renderData.primitive === 'points' ? (
-          <points geometry={renderData.geometry}>
-            <pointsMaterial size={0.03} color={renderData.hasVertexColor ? '#ffffff' : '#111827'} vertexColors={renderData.hasVertexColor} />
-          </points>
-        ) : (
-          <mesh geometry={renderData.geometry}>
-            {shading === 'unlit' ? (
-              <meshBasicMaterial
-                color={renderData.hasVertexColor ? '#ffffff' : '#9ca3af'}
-                side={side}
-                vertexColors={renderData.hasVertexColor}
-              />
-            ) : (
-              <meshStandardMaterial
-                color={renderData.hasVertexColor ? '#ffffff' : '#d1d5db'}
-                flatShading={shading === 'flat'}
-                side={side}
-                vertexColors={renderData.hasVertexColor}
-              />
-            )}
-          </mesh>
-        )}
-      </group>
+      {renderData.primitive === 'points' ? (
+        <points geometry={renderData.geometry}>
+          <pointsMaterial size={0.03} color={renderData.hasVertexColor ? '#ffffff' : '#111827'} vertexColors={renderData.hasVertexColor} />
+        </points>
+      ) : (
+        <mesh geometry={renderData.geometry}>
+          {shading === 'unlit' ? (
+            <meshBasicMaterial
+              color={renderData.hasVertexColor ? '#ffffff' : '#9ca3af'}
+              side={side}
+              vertexColors={renderData.hasVertexColor}
+            />
+          ) : (
+            <meshStandardMaterial
+              color={renderData.hasVertexColor ? '#ffffff' : '#d1d5db'}
+              flatShading={shading === 'flat'}
+              side={side}
+              vertexColors={renderData.hasVertexColor}
+            />
+          )}
+        </mesh>
+      )}
     </>
   );
 }
@@ -333,6 +352,7 @@ export function MeshViewport({
   shading,
   rotationX,
   rotationY,
+  cameraRadiusScale,
   fitRequestKey
 }: MeshViewportProps): JSX.Element {
   const renderData = useMemo(() => {
@@ -384,6 +404,7 @@ export function MeshViewport({
             shading={shading}
             rotationX={rotationX}
             rotationY={rotationY}
+            cameraRadiusScale={cameraRadiusScale}
             fitRequestKey={fitRequestKey}
           />
         </Canvas>

@@ -23,6 +23,13 @@ type ShadingMode = 'unlit' | 'flat' | 'smooth';
 type ExportFormat = 'obj' | 'gltf';
 
 export function App(): JSX.Element {
+  const ROTATION_Y_MIN = -180;
+  const ROTATION_Y_MAX = 180;
+  const ROTATION_X_MIN = -90;
+  const ROTATION_X_MAX = 90;
+  const CAMERA_RADIUS_MIN = 1;
+  const CAMERA_RADIUS_MAX = 4;
+
   const [sourceText, setSourceText] = useState('');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [selectedFileName, setSelectedFileName] = useState<string>('No file selected');
@@ -37,6 +44,9 @@ export function App(): JSX.Element {
   const [shading, setShading] = useState<ShadingMode>('flat');
   const [rotationX, setRotationX] = useState<number>(0);
   const [rotationY, setRotationY] = useState<number>(0);
+  const [cameraRadiusScale, setCameraRadiusScale] = useState<number>(1);
+  const [cameraRadiusInput, setCameraRadiusInput] = useState<string>('1');
+  const [cameraRadiusError, setCameraRadiusError] = useState<string | null>(null);
   const [width, setWidth] = useState<number>(560);
   const [height, setHeight] = useState<number>(560);
   const [fitRequestKey, setFitRequestKey] = useState<number>(0);
@@ -220,7 +230,38 @@ export function App(): JSX.Element {
     setShading('flat');
     setRotationX(0);
     setRotationY(0);
+    setCameraRadiusScale(1);
+    setCameraRadiusInput('1');
+    setCameraRadiusError(null);
     setFitRequestKey((value) => value + 1);
+  }
+
+  function handleCameraRadiusChange(value: string): void {
+    setCameraRadiusInput(value);
+
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed)) {
+      setCameraRadiusError(`Enter a number from ${CAMERA_RADIUS_MIN} to ${CAMERA_RADIUS_MAX}.`);
+      return;
+    }
+
+    if (parsed < CAMERA_RADIUS_MIN || parsed > CAMERA_RADIUS_MAX) {
+      setCameraRadiusError(`Radius must be between ${CAMERA_RADIUS_MIN} and ${CAMERA_RADIUS_MAX}.`);
+      return;
+    }
+
+    setCameraRadiusError(null);
+    setCameraRadiusScale(parsed);
+  }
+
+  function handleCameraRadiusSliderChange(value: string): void {
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed)) {
+      return;
+    }
+    setCameraRadiusScale(parsed);
+    setCameraRadiusInput(String(parsed));
+    setCameraRadiusError(null);
   }
 
   return (
@@ -404,31 +445,103 @@ export function App(): JSX.Element {
             </div>
 
             <div className="col-span-2">
-              <Label htmlFor="rotation-y">Y Rotation ({rotationY}deg)</Label>
-              <input
-                id="rotation-y"
-                type="range"
-                min={-180}
-                max={180}
-                step={1}
-                value={rotationY}
-                onChange={(e) => setRotationY(Number(e.target.value))}
-                className="mt-2 w-full"
-              />
+              <div className="mb-1 flex items-center justify-between">
+                <Label htmlFor="rotation-y">Y Rotation (deg)</Label>
+                <Input
+                  id="rotation-y"
+                  type="number"
+                  min={ROTATION_Y_MIN}
+                  max={ROTATION_Y_MAX}
+                  step={1}
+                  value={rotationY}
+                  onChange={(e) => {
+                    const parsed = Number(e.target.value);
+                    if (!Number.isFinite(parsed)) {
+                      return;
+                    }
+                    setRotationY(Math.max(ROTATION_Y_MIN, Math.min(ROTATION_Y_MAX, parsed)));
+                  }}
+                  className="h-8 w-24"
+                />
+              </div>
+              <div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
+                <span>{ROTATION_Y_MIN}</span>
+                <input
+                  type="range"
+                  min={ROTATION_Y_MIN}
+                  max={ROTATION_Y_MAX}
+                  step={1}
+                  value={rotationY}
+                  onChange={(e) => setRotationY(Number(e.target.value))}
+                  className="w-full"
+                />
+                <span>{ROTATION_Y_MAX}</span>
+              </div>
             </div>
 
             <div className="col-span-2">
-              <Label htmlFor="rotation-x">X Rotation ({rotationX}deg)</Label>
-              <input
-                id="rotation-x"
-                type="range"
-                min={-90}
-                max={90}
-                step={1}
-                value={rotationX}
-                onChange={(e) => setRotationX(Number(e.target.value))}
-                className="mt-2 w-full"
-              />
+              <div className="mb-1 flex items-center justify-between">
+                <Label htmlFor="rotation-x">X Rotation (deg)</Label>
+                <Input
+                  id="rotation-x"
+                  type="number"
+                  min={ROTATION_X_MIN}
+                  max={ROTATION_X_MAX}
+                  step={1}
+                  value={rotationX}
+                  onChange={(e) => {
+                    const parsed = Number(e.target.value);
+                    if (!Number.isFinite(parsed)) {
+                      return;
+                    }
+                    setRotationX(Math.max(ROTATION_X_MIN, Math.min(ROTATION_X_MAX, parsed)));
+                  }}
+                  className="h-8 w-24"
+                />
+              </div>
+              <div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
+                <span>{ROTATION_X_MIN}</span>
+                <input
+                  type="range"
+                  min={ROTATION_X_MIN}
+                  max={ROTATION_X_MAX}
+                  step={1}
+                  value={rotationX}
+                  onChange={(e) => setRotationX(Number(e.target.value))}
+                  className="w-full"
+                />
+                <span>{ROTATION_X_MAX}</span>
+              </div>
+            </div>
+
+            <div className="col-span-2">
+              <div className="mb-1 flex items-center justify-between">
+                <Label htmlFor="camera-radius">Camera radius (x)</Label>
+                <Input
+                  id="camera-radius"
+                  type="number"
+                  min={CAMERA_RADIUS_MIN}
+                  max={CAMERA_RADIUS_MAX}
+                  step={0.05}
+                  value={cameraRadiusInput}
+                  onChange={(e) => handleCameraRadiusChange(e.target.value)}
+                  className={`h-8 w-24 ${cameraRadiusError ? 'border-red-500 focus-visible:ring-red-500' : ''}`}
+                />
+              </div>
+              <div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
+                <span>{CAMERA_RADIUS_MIN}</span>
+                <input
+                  type="range"
+                  min={CAMERA_RADIUS_MIN}
+                  max={CAMERA_RADIUS_MAX}
+                  step={0.05}
+                  value={cameraRadiusScale}
+                  onChange={(e) => handleCameraRadiusSliderChange(e.target.value)}
+                  className="w-full"
+                />
+                <span>{CAMERA_RADIUS_MAX}</span>
+              </div>
+              {cameraRadiusError ? <p className="mt-1 text-xs text-red-600">{cameraRadiusError}</p> : null}
             </div>
           </div>
 
@@ -459,6 +572,7 @@ export function App(): JSX.Element {
           shading={shading}
           rotationX={rotationX}
           rotationY={rotationY}
+          cameraRadiusScale={cameraRadiusScale}
           fitRequestKey={fitRequestKey}
         />
 
