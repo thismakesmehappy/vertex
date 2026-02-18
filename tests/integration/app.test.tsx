@@ -37,5 +37,36 @@ describe('App integration scaffold', () => {
     expect(screen.getByText(/^Status$/)).toBeInTheDocument();
     expect(screen.getByText(/Errors:/)).toBeInTheDocument();
     expect(screen.getByText(/Selected: mesh.vtx/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Fit to mesh' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Download OBJ' })).toBeEnabled();
+  });
+
+  it('applies render toggles to viewport and resets defaults', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const fileInput = screen.getByLabelText('Mesh File');
+    const file = new File([VALID_FILE_CONTENT], 'mesh.vtx', { type: 'text/plain' });
+    await user.upload(fileInput, file);
+
+    await user.click(screen.getByRole('combobox', { name: 'Projection' }));
+    await user.click(screen.getByRole('option', { name: 'orthographic' }));
+
+    await user.click(screen.getByRole('combobox', { name: 'Culling' }));
+    await user.click(screen.getByRole('option', { name: 'front' }));
+
+    await user.click(screen.getByRole('combobox', { name: 'Shading' }));
+    await user.click(screen.getByRole('option', { name: 'smooth' }));
+
+    const viewport = screen.getByTestId('mesh-viewport');
+    expect(viewport).toHaveAttribute('data-projection', 'orthographic');
+    expect(viewport).toHaveAttribute('data-culling', 'front');
+    expect(viewport).toHaveAttribute('data-shading', 'smooth');
+
+    await user.click(screen.getByRole('button', { name: 'Reset render settings' }));
+
+    expect(viewport).toHaveAttribute('data-projection', 'perspective');
+    expect(viewport).toHaveAttribute('data-culling', 'back');
+    expect(viewport).toHaveAttribute('data-shading', 'flat');
   });
 });

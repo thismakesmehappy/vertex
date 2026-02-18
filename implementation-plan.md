@@ -1,7 +1,7 @@
 # Vertex Implementation Plan
 
 ## Progress Snapshot (2026-02-18)
-- Overall: Core foundation and parser/export scaffolding are in place; full viewer/render engine is still pending.
+- Overall: Core foundation, parser/export scaffolding, and baseline Three.js renderer are in place; remaining work is coverage depth and non-functional validation.
 - Latest verification: `npm run ci:check` passes (typecheck + tests + build).
 
 ## Milestone 1 - Project Foundation
@@ -44,20 +44,20 @@ Mapped acceptance criteria:
 - 4, 9, 10
 
 ## Milestone 4 - Viewer and Render Controls
-Status: IN PROGRESS (UI controls done, renderer integration pending)
+Status: IN PROGRESS (renderer integrated; advanced viewport/debug features pending)
 - Integrate Three.js via React Three Fiber.
 - Add projection toggle, culling, handedness/winding controls, and shading modes.
 - Ensure reload behavior keeps settings but updates mesh/diagnostics.
 
 Deliverables:
-- Interactive viewport with runtime render toggles. (currently placeholder viewport component)
+- Interactive viewport with runtime render toggles.
 - Integration tests for projection and control persistence.
 
 Mapped acceptance criteria:
 - 1, 2, 7, 8, 15, 20, 21
 
 ## Milestone 5 - OBJ Export and Fixture Experience
-Status: IN PROGRESS (export + fixtures present, download action pending)
+Status: IN PROGRESS (OBJ export actions complete; fixture index/corpus expansion pending)
 - Implement deterministic OBJ exporter (1-based indices, fixed number formatting).
 - Add clipboard/download actions.
 - Publish reference fixture index HTML and expected outcomes.
@@ -89,7 +89,8 @@ Mapped acceptance criteria:
 - `npm run ci:check` passes.
 
 ## Current Gaps
-- Replace placeholder viewport with real Three.js / React Three Fiber renderer.
-- Add download-to-file action for OBJ export (copy action already implemented).
+- Add color mode selector and debug overlays (wireframe/index overlays/orphan/degenerate highlighting) required by MVP UI section.
+- Add ratio lock/unlock for viewport dimensions and complete fit-to-mesh ergonomics.
 - Expand fixture corpus and parser/validator edge-case test coverage.
+- Add fixture index page (`fixtures/index.html`) with expected outcomes.
 - Complete performance benchmarking and browser validation report.

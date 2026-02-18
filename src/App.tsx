@@ -32,8 +32,11 @@ export function App(): JSX.Element {
   const [handedness, setHandedness] = useState<HandednessMode>('right-handed');
   const [winding, setWinding] = useState<WindingMode>('CCW');
   const [shading, setShading] = useState<ShadingMode>('flat');
+  const [rotationX, setRotationX] = useState<number>(0);
+  const [rotationY, setRotationY] = useState<number>(0);
   const [width, setWidth] = useState<number>(560);
   const [height, setHeight] = useState<number>(560);
+  const [fitRequestKey, setFitRequestKey] = useState<number>(0);
 
   const diagnostics = result?.diagnostics ?? [];
   const errorCount = useMemo(() => diagnostics.filter((item) => item.severity === 'error').length, [diagnostics]);
@@ -117,6 +120,58 @@ export function App(): JSX.Element {
     );
   }
 
+  function getObjDownloadName(): string {
+    if (!selectedFile || selectedFileName === 'No file selected') {
+      return 'mesh.obj';
+    }
+
+    const dotIndex = selectedFileName.lastIndexOf('.');
+    const base = dotIndex > 0 ? selectedFileName.slice(0, dotIndex) : selectedFileName;
+    return `${base}.obj`;
+  }
+
+  function handleDownloadObj(): void {
+    if (!result) {
+      return;
+    }
+
+    if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+      setStatusNote('Failed to download OBJ');
+      return;
+    }
+
+    try {
+      const text = exportObj(result.mesh);
+      const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = getObjDownloadName();
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(objectUrl);
+      setStatusNote('OBJ downloaded');
+    } catch {
+      setStatusNote('Failed to download OBJ');
+    }
+  }
+
+  function handleFitToMesh(): void {
+    setFitRequestKey((value) => value + 1);
+  }
+
+  function handleResetRenderSettings(): void {
+    setProjection('perspective');
+    setCulling('back');
+    setHandedness('right-handed');
+    setWinding('CCW');
+    setShading('flat');
+    setRotationX(0);
+    setRotationY(0);
+    setFitRequestKey((value) => value + 1);
+  }
+
   return (
     <main className="mx-auto grid min-h-screen w-full max-w-7xl gap-6 px-6 py-6 lg:grid-cols-[420px_1fr]">
       <Card>
@@ -145,8 +200,17 @@ export function App(): JSX.Element {
             <Button variant="outline" onClick={() => void handleReload()}>
               Reload
             </Button>
+            <Button variant="outline" onClick={handleFitToMesh} disabled={!result}>
+              Fit to mesh
+            </Button>
+            <Button variant="outline" onClick={handleResetRenderSettings}>
+              Reset render settings
+            </Button>
             <Button variant="outline" onClick={handleCopyObj} disabled={!result}>
               Copy OBJ
+            </Button>
+            <Button variant="outline" onClick={handleDownloadObj} disabled={!result}>
+              Download OBJ
             </Button>
           </div>
 
@@ -245,6 +309,34 @@ export function App(): JSX.Element {
                 />
               </div>
             </div>
+
+            <div className="col-span-2">
+              <Label htmlFor="rotation-y">Y Rotation ({rotationY}deg)</Label>
+              <input
+                id="rotation-y"
+                type="range"
+                min={-180}
+                max={180}
+                step={1}
+                value={rotationY}
+                onChange={(e) => setRotationY(Number(e.target.value))}
+                className="mt-2 w-full"
+              />
+            </div>
+
+            <div className="col-span-2">
+              <Label htmlFor="rotation-x">X Rotation ({rotationX}deg)</Label>
+              <input
+                id="rotation-x"
+                type="range"
+                min={-90}
+                max={90}
+                step={1}
+                value={rotationX}
+                onChange={(e) => setRotationX(Number(e.target.value))}
+                className="mt-2 w-full"
+              />
+            </div>
           </div>
 
           <Alert variant={statusIsError ? 'destructive' : 'default'}>
@@ -262,7 +354,20 @@ export function App(): JSX.Element {
       </Card>
 
       <section className="space-y-4">
-        <MeshViewport mesh={result?.mesh ?? null} diagnostics={diagnostics} width={width} height={height} />
+        <MeshViewport
+          mesh={result?.mesh ?? null}
+          diagnostics={diagnostics}
+          width={width}
+          height={height}
+          projection={projection}
+          culling={culling}
+          handedness={handedness}
+          winding={winding}
+          shading={shading}
+          rotationX={rotationX}
+          rotationY={rotationY}
+          fitRequestKey={fitRequestKey}
+        />
 
         <Card>
           <CardHeader>
