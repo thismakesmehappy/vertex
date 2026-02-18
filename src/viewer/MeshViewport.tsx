@@ -4,8 +4,10 @@ import {
   Box3,
   BufferAttribute,
   BufferGeometry,
+  CanvasTexture,
   DoubleSide,
   FrontSide,
+  LinearFilter,
   MathUtils,
   Vector3,
   BackSide,
@@ -272,6 +274,152 @@ function OrbitCamera({
   return null;
 }
 
+function AxisTicks({ extent, divisions = 10 }: { extent: number; divisions?: number }): JSX.Element {
+  const { positions, colors } = useMemo(() => {
+    const positionValues: number[] = [];
+    const colorValues: number[] = [];
+    const highlightedTicks = [-1.5, -1, -0.5, 0.5, 1, 1.5];
+
+    const steps = Math.max(2, divisions);
+    const step = extent / steps;
+    const tickHalf = Math.max(0.02, extent * 0.025);
+    const tickHalfHighlighted = Math.max(0.03, extent * 0.04);
+    const red: [number, number, number] = [1, 0.2, 0.2];
+    const green: [number, number, number] = [0.2, 0.9, 0.2];
+    const blue: [number, number, number] = [0.3, 0.5, 1];
+    const brightRed: [number, number, number] = [1, 0.45, 0.45];
+    const brightGreen: [number, number, number] = [0.45, 1, 0.45];
+    const brightBlue: [number, number, number] = [0.55, 0.7, 1];
+
+    function pushLine(
+      ax: number,
+      ay: number,
+      az: number,
+      bx: number,
+      by: number,
+      bz: number,
+      color: [number, number, number]
+    ): void {
+      positionValues.push(ax, ay, az, bx, by, bz);
+      colorValues.push(color[0], color[1], color[2], color[0], color[1], color[2]);
+    }
+
+    for (let i = -steps; i <= steps; i += 1) {
+      if (i === 0) {
+        continue;
+      }
+
+      const tick = i * step;
+      pushLine(tick, -tickHalf, 0, tick, tickHalf, 0, red);
+      pushLine(-tickHalf, tick, 0, tickHalf, tick, 0, green);
+      pushLine(0, -tickHalf, tick, 0, tickHalf, tick, blue);
+    }
+
+    for (const tick of highlightedTicks) {
+      if (Math.abs(tick) > extent) {
+        continue;
+      }
+      pushLine(tick, -tickHalfHighlighted, 0, tick, tickHalfHighlighted, 0, brightRed);
+      pushLine(-tickHalfHighlighted, tick, 0, tickHalfHighlighted, tick, 0, brightGreen);
+      pushLine(0, -tickHalfHighlighted, tick, 0, tickHalfHighlighted, tick, brightBlue);
+    }
+
+    return {
+      positions: new Float32Array(positionValues),
+      colors: new Float32Array(colorValues)
+    };
+  }, [divisions, extent]);
+
+  return (
+    <lineSegments>
+      <bufferGeometry>
+        <bufferAttribute attach="attributes-position" args={[positions, 3]} />
+        <bufferAttribute attach="attributes-color" args={[colors, 3]} />
+      </bufferGeometry>
+      <lineBasicMaterial vertexColors toneMapped={false} />
+    </lineSegments>
+  );
+}
+
+function createLabelTexture(text: string, color: string): CanvasTexture {
+  const canvas = document.createElement('canvas');
+  const context = canvas.getContext('2d');
+  if (!context) {
+    const fallback = new CanvasTexture(canvas);
+    return fallback;
+  }
+
+  const fontSize = 72;
+  context.font = `600 ${fontSize}px Menlo, Monaco, Consolas, monospace`;
+  const metrics = context.measureText(text);
+  const paddingX = 26;
+  const paddingY = 16;
+  canvas.width = Math.max(96, Math.ceil(metrics.width + paddingX * 2));
+  canvas.height = fontSize + paddingY * 2;
+
+  context.font = `600 ${fontSize}px Menlo, Monaco, Consolas, monospace`;
+  context.textAlign = 'center';
+  context.textBaseline = 'middle';
+  context.fillStyle = 'rgba(15, 23, 42, 0.76)';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.strokeStyle = 'rgba(241, 245, 249, 0.9)';
+  context.lineWidth = 4;
+  context.strokeRect(2, 2, canvas.width - 4, canvas.height - 4);
+  context.fillStyle = color;
+  context.fillText(text, canvas.width / 2, canvas.height / 2 + 2);
+
+  const texture = new CanvasTexture(canvas);
+  texture.minFilter = LinearFilter;
+  texture.magFilter = LinearFilter;
+  texture.generateMipmaps = false;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+function AxisLabelSprite({
+  text,
+  color,
+  position,
+  scale
+}: {
+  text: string;
+  color: string;
+  position: [number, number, number];
+  scale: number;
+}): JSX.Element {
+  const texture = useMemo(() => createLabelTexture(text, color), [color, text]);
+
+  useEffect(() => {
+    return () => {
+      texture.dispose();
+    };
+  }, [texture]);
+
+  const aspect = texture.image.width / texture.image.height;
+
+  return (
+    <sprite position={position} scale={[scale * aspect, scale, 1]} renderOrder={5}>
+      <spriteMaterial map={texture} depthTest depthWrite={false} transparent toneMapped={false} />
+    </sprite>
+  );
+}
+
+function AxisDirectionLabels({ extent }: { extent: number }): JSX.Element {
+  const axisEnd = extent + Math.max(0.2, extent * 0.12);
+  const directionScale = Math.min(Math.max(0.16, extent * 0.1), 0.74);
+
+  return (
+    <>
+      <AxisLabelSprite text="+X" color="#fca5a5" position={[axisEnd, 0, 0]} scale={directionScale} />
+      <AxisLabelSprite text="-X" color="#fca5a5" position={[-axisEnd, 0, 0]} scale={directionScale} />
+      <AxisLabelSprite text="+Y" color="#86efac" position={[0, axisEnd, 0]} scale={directionScale} />
+      <AxisLabelSprite text="-Y" color="#86efac" position={[0, -axisEnd, 0]} scale={directionScale} />
+      <AxisLabelSprite text="+Z" color="#93c5fd" position={[0, 0, axisEnd]} scale={directionScale} />
+      <AxisLabelSprite text="-Z" color="#93c5fd" position={[0, 0, -axisEnd]} scale={directionScale} />
+    </>
+  );
+}
+
 function MeshScene({
   renderData,
   culling,
@@ -290,6 +438,9 @@ function MeshScene({
   fitRequestKey: number;
 }): JSX.Element {
   const side = culling === 'none' ? DoubleSide : culling === 'front' ? BackSide : FrontSide;
+  const axisExtent = Math.max(renderData.radius * 1.6, 1);
+  const gridSize = Math.max(axisExtent * 2, 2);
+  const gridDivisions = Math.max(10, Math.round(axisExtent * 10));
 
   return (
     <>
@@ -302,6 +453,22 @@ function MeshScene({
         cameraRadiusScale={cameraRadiusScale}
         fitRequestKey={fitRequestKey}
       />
+      <gridHelper args={[gridSize, gridDivisions, '#cbd5e1', '#e2e8f0']} material-opacity={0.66} material-transparent />
+      <gridHelper
+        args={[gridSize, gridDivisions, '#a7f3d0', '#d1fae5']}
+        rotation={[Math.PI / 2, 0, 0]}
+        material-opacity={0.45}
+        material-transparent
+      />
+      <gridHelper
+        args={[gridSize, gridDivisions, '#bfdbfe', '#dbeafe']}
+        rotation={[0, 0, Math.PI / 2]}
+        material-opacity={0.45}
+        material-transparent
+      />
+      <axesHelper args={[axisExtent]} />
+      <AxisTicks extent={axisExtent} />
+      <AxisDirectionLabels extent={axisExtent} />
 
       {shading !== 'unlit' ? (
         <>
