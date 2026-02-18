@@ -5,6 +5,7 @@ import {
   BufferAttribute,
   BufferGeometry,
   CanvasTexture,
+  Color,
   DoubleSide,
   FrontSide,
   LinearFilter,
@@ -15,6 +16,7 @@ import {
   PerspectiveCamera
 } from 'three';
 import type { Diagnostic, MeshData } from '../core/mesh/types';
+import { VIEWPORT_STYLE, VIEWPORT_STYLE_REV } from './viewportStyle';
 
 type ProjectionMode = 'perspective' | 'orthographic';
 type CullingMode = 'none' | 'back' | 'front';
@@ -274,22 +276,26 @@ function OrbitCamera({
   return null;
 }
 
-function AxisTicks({ extent, divisions = 10 }: { extent: number; divisions?: number }): JSX.Element {
+function AxisTicks({
+  extent,
+  divisions = 10,
+  styleRev
+}: {
+  extent: number;
+  divisions?: number;
+  styleRev: string;
+}): JSX.Element {
   const { positions, colors } = useMemo(() => {
     const positionValues: number[] = [];
     const colorValues: number[] = [];
-    const highlightedTicks = [-1.5, -1, -0.5, 0.5, 1, 1.5];
-
+    const highlightedTicks = VIEWPORT_STYLE.axes.ticks.highlightValues;
     const steps = Math.max(2, divisions);
     const step = extent / steps;
-    const tickHalf = Math.max(0.02, extent * 0.025);
-    const tickHalfHighlighted = Math.max(0.03, extent * 0.04);
-    const red: [number, number, number] = [1, 0.2, 0.2];
-    const green: [number, number, number] = [0.2, 0.9, 0.2];
-    const blue: [number, number, number] = [0.3, 0.5, 1];
-    const brightRed: [number, number, number] = [1, 0.45, 0.45];
-    const brightGreen: [number, number, number] = [0.45, 1, 0.45];
-    const brightBlue: [number, number, number] = [0.55, 0.7, 1];
+    const tickHalf = Math.max(VIEWPORT_STYLE.axes.ticks.halfSizeMin, extent * VIEWPORT_STYLE.axes.ticks.halfSizeScale);
+    const tickHalfHighlighted = Math.max(
+      VIEWPORT_STYLE.axes.ticks.highlightHalfSizeMin,
+      extent * VIEWPORT_STYLE.axes.ticks.highlightHalfSizeScale
+    );
 
     function pushLine(
       ax: number,
@@ -310,25 +316,25 @@ function AxisTicks({ extent, divisions = 10 }: { extent: number; divisions?: num
       }
 
       const tick = i * step;
-      pushLine(tick, -tickHalf, 0, tick, tickHalf, 0, red);
-      pushLine(-tickHalf, tick, 0, tickHalf, tick, 0, green);
-      pushLine(0, -tickHalf, tick, 0, tickHalf, tick, blue);
+      pushLine(tick, -tickHalf, 0, tick, tickHalf, 0, VIEWPORT_STYLE.axes.x.tickColor);
+      pushLine(-tickHalf, tick, 0, tickHalf, tick, 0, VIEWPORT_STYLE.axes.y.tickColor);
+      pushLine(0, -tickHalf, tick, 0, tickHalf, tick, VIEWPORT_STYLE.axes.z.tickColor);
     }
 
     for (const tick of highlightedTicks) {
       if (Math.abs(tick) > extent) {
         continue;
       }
-      pushLine(tick, -tickHalfHighlighted, 0, tick, tickHalfHighlighted, 0, brightRed);
-      pushLine(-tickHalfHighlighted, tick, 0, tickHalfHighlighted, tick, 0, brightGreen);
-      pushLine(0, -tickHalfHighlighted, tick, 0, tickHalfHighlighted, tick, brightBlue);
+      pushLine(tick, -tickHalfHighlighted, 0, tick, tickHalfHighlighted, 0, VIEWPORT_STYLE.axes.x.tickHighlightColor);
+      pushLine(-tickHalfHighlighted, tick, 0, tickHalfHighlighted, tick, 0, VIEWPORT_STYLE.axes.y.tickHighlightColor);
+      pushLine(0, -tickHalfHighlighted, tick, 0, tickHalfHighlighted, tick, VIEWPORT_STYLE.axes.z.tickHighlightColor);
     }
 
     return {
       positions: new Float32Array(positionValues),
       colors: new Float32Array(colorValues)
     };
-  }, [divisions, extent]);
+  }, [divisions, extent, styleRev]);
 
   return (
     <lineSegments>
@@ -336,7 +342,54 @@ function AxisTicks({ extent, divisions = 10 }: { extent: number; divisions?: num
         <bufferAttribute attach="attributes-position" args={[positions, 3]} />
         <bufferAttribute attach="attributes-color" args={[colors, 3]} />
       </bufferGeometry>
-      <lineBasicMaterial vertexColors toneMapped={false} />
+      <lineBasicMaterial linewidth={VIEWPORT_STYLE.axes.ticks.lineWidth} vertexColors toneMapped={false} />
+    </lineSegments>
+  );
+}
+
+function AxisLines({ extent, styleRev }: { extent: number; styleRev: string }): JSX.Element {
+  const { positions, colors } = useMemo(() => {
+    const positionValues: number[] = [
+      -extent,
+      0,
+      0,
+      extent,
+      0,
+      0,
+      0,
+      -extent,
+      0,
+      0,
+      extent,
+      0,
+      0,
+      0,
+      -extent,
+      0,
+      0,
+      extent
+    ];
+    const colorValues: number[] = [
+      ...VIEWPORT_STYLE.axes.x.lineColor,
+      ...VIEWPORT_STYLE.axes.x.lineColor,
+      ...VIEWPORT_STYLE.axes.y.lineColor,
+      ...VIEWPORT_STYLE.axes.y.lineColor,
+      ...VIEWPORT_STYLE.axes.z.lineColor,
+      ...VIEWPORT_STYLE.axes.z.lineColor
+    ];
+    return {
+      positions: new Float32Array(positionValues),
+      colors: new Float32Array(colorValues)
+    };
+  }, [extent, styleRev]);
+
+  return (
+    <lineSegments>
+      <bufferGeometry>
+        <bufferAttribute attach="attributes-position" args={[positions, 3]} />
+        <bufferAttribute attach="attributes-color" args={[colors, 3]} />
+      </bufferGeometry>
+      <lineBasicMaterial linewidth={VIEWPORT_STYLE.axes.lineWidth} vertexColors toneMapped={false} />
     </lineSegments>
   );
 }
@@ -349,24 +402,23 @@ function createLabelTexture(text: string, color: string): CanvasTexture {
     return fallback;
   }
 
-  const fontSize = 72;
-  context.font = `600 ${fontSize}px Menlo, Monaco, Consolas, monospace`;
+  const style = VIEWPORT_STYLE.axes.labels;
+  const fontSize = style.fontSizePx;
+  context.font = `${style.fontWeight} ${fontSize}px ${style.fontFamily}`;
   const metrics = context.measureText(text);
-  const paddingX = 26;
-  const paddingY = 16;
-  canvas.width = Math.max(96, Math.ceil(metrics.width + paddingX * 2));
-  canvas.height = fontSize + paddingY * 2;
+  canvas.width = Math.max(style.minCanvasWidthPx, Math.ceil(metrics.width + style.paddingXPx * 2));
+  canvas.height = fontSize + style.paddingYPx * 2;
 
-  context.font = `600 ${fontSize}px Menlo, Monaco, Consolas, monospace`;
+  context.font = `${style.fontWeight} ${fontSize}px ${style.fontFamily}`;
   context.textAlign = 'center';
   context.textBaseline = 'middle';
-  context.fillStyle = 'rgba(15, 23, 42, 0.76)';
+  context.fillStyle = style.backgroundColor;
   context.fillRect(0, 0, canvas.width, canvas.height);
-  context.strokeStyle = 'rgba(241, 245, 249, 0.9)';
-  context.lineWidth = 4;
+  context.strokeStyle = style.borderColor;
+  context.lineWidth = style.borderWidthPx;
   context.strokeRect(2, 2, canvas.width - 4, canvas.height - 4);
   context.fillStyle = color;
-  context.fillText(text, canvas.width / 2, canvas.height / 2 + 2);
+  context.fillText(text, canvas.width / 2, canvas.height / 2 + style.textYOffsetPx);
 
   const texture = new CanvasTexture(canvas);
   texture.minFilter = LinearFilter;
@@ -380,14 +432,16 @@ function AxisLabelSprite({
   text,
   color,
   position,
-  scale
+  scale,
+  styleRev
 }: {
   text: string;
   color: string;
   position: [number, number, number];
   scale: number;
+  styleRev: string;
 }): JSX.Element {
-  const texture = useMemo(() => createLabelTexture(text, color), [color, text]);
+  const texture = useMemo(() => createLabelTexture(text, color), [color, styleRev, text]);
 
   useEffect(() => {
     return () => {
@@ -398,25 +452,145 @@ function AxisLabelSprite({
   const aspect = texture.image.width / texture.image.height;
 
   return (
-    <sprite position={position} scale={[scale * aspect, scale, 1]} renderOrder={5}>
+    <sprite position={position} scale={[scale * aspect, scale, 1]} renderOrder={VIEWPORT_STYLE.axes.labels.renderOrder}>
       <spriteMaterial map={texture} depthTest depthWrite={false} transparent toneMapped={false} />
     </sprite>
   );
 }
 
-function AxisDirectionLabels({ extent }: { extent: number }): JSX.Element {
-  const axisEnd = extent + Math.max(0.2, extent * 0.12);
-  const directionScale = Math.min(Math.max(0.16, extent * 0.1), 0.74);
+function AxisDirectionLabels({ extent, styleRev }: { extent: number; styleRev: string }): JSX.Element {
+  const axisEnd = extent + Math.max(VIEWPORT_STYLE.axes.labels.axisEndOffsetMin, extent * VIEWPORT_STYLE.axes.labels.axisEndOffsetScale);
+  const directionScale = Math.min(
+    Math.max(VIEWPORT_STYLE.axes.labels.directionScaleMin, extent * VIEWPORT_STYLE.axes.labels.directionScalePerExtent),
+    VIEWPORT_STYLE.axes.labels.directionScaleMax
+  );
 
   return (
     <>
-      <AxisLabelSprite text="+X" color="#fca5a5" position={[axisEnd, 0, 0]} scale={directionScale} />
-      <AxisLabelSprite text="-X" color="#fca5a5" position={[-axisEnd, 0, 0]} scale={directionScale} />
-      <AxisLabelSprite text="+Y" color="#86efac" position={[0, axisEnd, 0]} scale={directionScale} />
-      <AxisLabelSprite text="-Y" color="#86efac" position={[0, -axisEnd, 0]} scale={directionScale} />
-      <AxisLabelSprite text="+Z" color="#93c5fd" position={[0, 0, axisEnd]} scale={directionScale} />
-      <AxisLabelSprite text="-Z" color="#93c5fd" position={[0, 0, -axisEnd]} scale={directionScale} />
+      <AxisLabelSprite
+        text="+X"
+        color={VIEWPORT_STYLE.axes.x.labelColor}
+        position={[axisEnd, 0, 0]}
+        scale={directionScale}
+        styleRev={styleRev}
+      />
+      <AxisLabelSprite
+        text="-X"
+        color={VIEWPORT_STYLE.axes.x.labelColor}
+        position={[-axisEnd, 0, 0]}
+        scale={directionScale}
+        styleRev={styleRev}
+      />
+      <AxisLabelSprite
+        text="+Y"
+        color={VIEWPORT_STYLE.axes.y.labelColor}
+        position={[0, axisEnd, 0]}
+        scale={directionScale}
+        styleRev={styleRev}
+      />
+      <AxisLabelSprite
+        text="-Y"
+        color={VIEWPORT_STYLE.axes.y.labelColor}
+        position={[0, -axisEnd, 0]}
+        scale={directionScale}
+        styleRev={styleRev}
+      />
+      <AxisLabelSprite
+        text="+Z"
+        color={VIEWPORT_STYLE.axes.z.labelColor}
+        position={[0, 0, axisEnd]}
+        scale={directionScale}
+        styleRev={styleRev}
+      />
+      <AxisLabelSprite
+        text="-Z"
+        color={VIEWPORT_STYLE.axes.z.labelColor}
+        position={[0, 0, -axisEnd]}
+        scale={directionScale}
+        styleRev={styleRev}
+      />
     </>
+  );
+}
+
+function PlaneGrid({
+  size,
+  divisions,
+  majorColor,
+  minorColor,
+  opacity,
+  lineWidth,
+  rotation,
+  position,
+  skipOriginMajorLine,
+  styleRev
+}: {
+  size: number;
+  divisions: number;
+  majorColor: string;
+  minorColor: string;
+  opacity: number;
+  lineWidth: number;
+  rotation: [number, number, number];
+  position: [number, number, number];
+  skipOriginMajorLine: boolean;
+  styleRev: string;
+}): JSX.Element {
+  const { positions, colors } = useMemo(() => {
+    const positionValues: number[] = [];
+    const colorValues: number[] = [];
+
+    const safeDivisions = Math.max(1, divisions);
+    const half = size * 0.5;
+    const step = size / safeDivisions;
+    const major = new Color(majorColor);
+    const minor = new Color(minorColor);
+    const originTolerance = step * 0.25;
+
+    function pushLine(
+      ax: number,
+      ay: number,
+      az: number,
+      bx: number,
+      by: number,
+      bz: number,
+      color: Color
+    ): void {
+      positionValues.push(ax, ay, az, bx, by, bz);
+      colorValues.push(color.r, color.g, color.b, color.r, color.g, color.b);
+    }
+
+    for (let i = 0; i <= safeDivisions; i += 1) {
+      const coord = -half + i * step;
+      const isOrigin = Math.abs(coord) <= originTolerance;
+      if (skipOriginMajorLine && isOrigin) {
+        continue;
+      }
+      const color = isOrigin ? major : minor;
+      pushLine(-half, 0, coord, half, 0, coord, color);
+      pushLine(coord, 0, -half, coord, 0, half, color);
+    }
+
+    return {
+      positions: new Float32Array(positionValues),
+      colors: new Float32Array(colorValues)
+    };
+  }, [divisions, majorColor, minorColor, size, skipOriginMajorLine, styleRev]);
+
+  return (
+    <lineSegments position={position} rotation={rotation}>
+      <bufferGeometry>
+        <bufferAttribute attach="attributes-position" args={[positions, 3]} />
+        <bufferAttribute attach="attributes-color" args={[colors, 3]} />
+      </bufferGeometry>
+      <lineBasicMaterial
+        linewidth={lineWidth}
+        opacity={opacity}
+        transparent={opacity < 1}
+        vertexColors
+        toneMapped={false}
+      />
+    </lineSegments>
   );
 }
 
@@ -437,14 +611,20 @@ function MeshScene({
   cameraRadiusScale: number;
   fitRequestKey: number;
 }): JSX.Element {
+  const styleRev = VIEWPORT_STYLE_REV;
   const side = culling === 'none' ? DoubleSide : culling === 'front' ? BackSide : FrontSide;
-  const axisExtent = Math.max(renderData.radius * 1.6, 1);
-  const gridSize = Math.max(axisExtent * 2, 2);
-  const gridDivisions = Math.max(10, Math.round(axisExtent * 10));
+  const axisExtent = Math.max(renderData.radius * VIEWPORT_STYLE.axes.extentScale, VIEWPORT_STYLE.axes.extentMin);
+  const gridSize = Math.max(axisExtent * VIEWPORT_STYLE.grids.sizeScale, VIEWPORT_STYLE.grids.sizeMin);
+  const gridDivisions = Math.max(VIEWPORT_STYLE.grids.divisionsMin, Math.round(axisExtent * VIEWPORT_STYLE.grids.divisionsPerUnit));
+  const tickDivisions = Math.max(VIEWPORT_STYLE.axes.ticks.minDivisions, Math.round(axisExtent * VIEWPORT_STYLE.axes.ticks.divisionsPerUnit));
+  const gridCenterOffset = Math.max(
+    VIEWPORT_STYLE.grids.centerLineOffsetMin,
+    axisExtent * VIEWPORT_STYLE.grids.centerLineOffsetScale
+  );
 
   return (
     <>
-      <color attach="background" args={['#f8fafc']} />
+      <color attach="background" args={[VIEWPORT_STYLE.backgroundColor]} />
       <OrbitCamera
         center={renderData.center}
         radius={renderData.radius}
@@ -453,45 +633,72 @@ function MeshScene({
         cameraRadiusScale={cameraRadiusScale}
         fitRequestKey={fitRequestKey}
       />
-      <gridHelper args={[gridSize, gridDivisions, '#cbd5e1', '#e2e8f0']} material-opacity={0.66} material-transparent />
-      <gridHelper
-        args={[gridSize, gridDivisions, '#a7f3d0', '#d1fae5']}
-        rotation={[Math.PI / 2, 0, 0]}
-        material-opacity={0.45}
-        material-transparent
+      <PlaneGrid
+        size={gridSize}
+        divisions={gridDivisions}
+        majorColor={VIEWPORT_STYLE.grids.xz.majorColor}
+        minorColor={VIEWPORT_STYLE.grids.xz.minorColor}
+        opacity={VIEWPORT_STYLE.grids.xz.opacity}
+        lineWidth={VIEWPORT_STYLE.grids.xz.lineWidth}
+        position={[0, -gridCenterOffset, 0]}
+        rotation={VIEWPORT_STYLE.grids.xz.rotation}
+        skipOriginMajorLine={VIEWPORT_STYLE.grids.xz.skipOriginMajorLine}
+        styleRev={styleRev}
       />
-      <gridHelper
-        args={[gridSize, gridDivisions, '#bfdbfe', '#dbeafe']}
-        rotation={[0, 0, Math.PI / 2]}
-        material-opacity={0.45}
-        material-transparent
+      <PlaneGrid
+        size={gridSize}
+        divisions={gridDivisions}
+        majorColor={VIEWPORT_STYLE.grids.xy.majorColor}
+        minorColor={VIEWPORT_STYLE.grids.xy.minorColor}
+        opacity={VIEWPORT_STYLE.grids.xy.opacity}
+        lineWidth={VIEWPORT_STYLE.grids.xy.lineWidth}
+        position={[0, 0, -gridCenterOffset]}
+        rotation={VIEWPORT_STYLE.grids.xy.rotation}
+        skipOriginMajorLine={VIEWPORT_STYLE.grids.xy.skipOriginMajorLine}
+        styleRev={styleRev}
       />
-      <axesHelper args={[axisExtent]} />
-      <AxisTicks extent={axisExtent} />
-      <AxisDirectionLabels extent={axisExtent} />
+      <PlaneGrid
+        size={gridSize}
+        divisions={gridDivisions}
+        majorColor={VIEWPORT_STYLE.grids.yz.majorColor}
+        minorColor={VIEWPORT_STYLE.grids.yz.minorColor}
+        opacity={VIEWPORT_STYLE.grids.yz.opacity}
+        lineWidth={VIEWPORT_STYLE.grids.yz.lineWidth}
+        position={[-gridCenterOffset, 0, 0]}
+        rotation={VIEWPORT_STYLE.grids.yz.rotation}
+        skipOriginMajorLine={VIEWPORT_STYLE.grids.yz.skipOriginMajorLine}
+        styleRev={styleRev}
+      />
+      <AxisLines extent={axisExtent} styleRev={styleRev} />
+      <AxisTicks extent={axisExtent} divisions={tickDivisions} styleRev={styleRev} />
+      <AxisDirectionLabels extent={axisExtent} styleRev={styleRev} />
 
       {shading !== 'unlit' ? (
         <>
-          <ambientLight intensity={0.45} />
-          <directionalLight position={[2, 4, 3]} intensity={0.85} />
+          <ambientLight intensity={VIEWPORT_STYLE.lighting.ambientIntensity} />
+          <directionalLight position={VIEWPORT_STYLE.lighting.directionalPosition} intensity={VIEWPORT_STYLE.lighting.directionalIntensity} />
         </>
       ) : null}
 
       {renderData.primitive === 'points' ? (
         <points geometry={renderData.geometry}>
-          <pointsMaterial size={0.03} color={renderData.hasVertexColor ? '#ffffff' : '#111827'} vertexColors={renderData.hasVertexColor} />
+          <pointsMaterial
+            size={VIEWPORT_STYLE.mesh.pointsSize}
+            color={renderData.hasVertexColor ? VIEWPORT_STYLE.mesh.vertexColorFallback : VIEWPORT_STYLE.mesh.pointsColor}
+            vertexColors={renderData.hasVertexColor}
+          />
         </points>
       ) : (
         <mesh geometry={renderData.geometry}>
           {shading === 'unlit' ? (
             <meshBasicMaterial
-              color={renderData.hasVertexColor ? '#ffffff' : '#9ca3af'}
+              color={renderData.hasVertexColor ? VIEWPORT_STYLE.mesh.vertexColorFallback : VIEWPORT_STYLE.mesh.unlitColor}
               side={side}
               vertexColors={renderData.hasVertexColor}
             />
           ) : (
             <meshStandardMaterial
-              color={renderData.hasVertexColor ? '#ffffff' : '#d1d5db'}
+              color={renderData.hasVertexColor ? VIEWPORT_STYLE.mesh.vertexColorFallback : VIEWPORT_STYLE.mesh.litColor}
               flatShading={shading === 'flat'}
               side={side}
               vertexColors={renderData.hasVertexColor}
