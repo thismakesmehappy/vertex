@@ -38,7 +38,10 @@ describe('App integration scaffold', () => {
     expect(screen.getByText(/Errors:/)).toBeInTheDocument();
     expect(screen.getByText(/Selected: mesh.vtx/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Fit to mesh' })).toBeEnabled();
-    expect(screen.getByRole('button', { name: 'Download OBJ' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Download' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Copy' })).toBeEnabled();
+    expect(screen.getByRole('combobox', { name: 'Export Format' })).toHaveTextContent('obj');
+    expect(screen.getByRole('combobox', { name: 'Topology' })).toHaveTextContent('indexed');
   });
 
   it('applies render toggles to viewport and resets defaults', async () => {
@@ -68,5 +71,25 @@ describe('App integration scaffold', () => {
     expect(viewport).toHaveAttribute('data-projection', 'perspective');
     expect(viewport).toHaveAttribute('data-culling', 'back');
     expect(viewport).toHaveAttribute('data-shading', 'flat');
+  });
+
+  it('connects export format and topology controls', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const fileInput = screen.getByLabelText('Mesh File');
+    const file = new File([VALID_FILE_CONTENT], 'mesh.vtx', { type: 'text/plain' });
+    await user.upload(fileInput, file);
+
+    expect(screen.getByRole('combobox', { name: 'Topology' })).toHaveTextContent('indexed');
+
+    await user.click(screen.getByRole('combobox', { name: 'Export Format' }));
+    await user.click(screen.getByRole('option', { name: 'gltf' }));
+
+    await user.click(screen.getByRole('combobox', { name: 'Topology' }));
+    await user.click(screen.getByRole('option', { name: 'non-indexed' }));
+
+    expect(screen.getByRole('combobox', { name: 'Export Format' })).toHaveTextContent('gltf');
+    expect(screen.getByRole('combobox', { name: 'Topology' })).toHaveTextContent('non-indexed');
   });
 });

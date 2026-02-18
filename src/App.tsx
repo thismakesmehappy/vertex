@@ -9,6 +9,7 @@ import { ScrollArea } from './components/ui/scroll-area';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './components/ui/select';
 import { Separator } from './components/ui/separator';
 import { Textarea } from './components/ui/textarea';
+import { exportGltf, type GltfIndexMode } from './core/exporters/gltf';
 import { exportObj } from './core/exporters/obj';
 import type { ParseResult } from './core/mesh/types';
 import { parseMesh } from './core/parser/parseMesh';
@@ -19,6 +20,7 @@ type CullingMode = 'none' | 'back' | 'front';
 type HandednessMode = 'right-handed' | 'left-handed';
 type WindingMode = 'CCW' | 'CW';
 type ShadingMode = 'unlit' | 'flat' | 'smooth';
+type ExportFormat = 'obj' | 'gltf';
 
 export function App(): JSX.Element {
   const [sourceText, setSourceText] = useState('');
@@ -38,6 +40,8 @@ export function App(): JSX.Element {
   const [width, setWidth] = useState<number>(560);
   const [height, setHeight] = useState<number>(560);
   const [fitRequestKey, setFitRequestKey] = useState<number>(0);
+  const [exportFormat, setExportFormat] = useState<ExportFormat>('obj');
+  const [exportIndexMode, setExportIndexMode] = useState<GltfIndexMode>('indexed');
 
   const diagnostics = result?.diagnostics ?? [];
   const errorCount = useMemo(() => diagnostics.filter((item) => item.severity === 'error').length, [diagnostics]);
@@ -121,52 +125,86 @@ export function App(): JSX.Element {
 
   const canExport = meshVisible && Boolean(result);
 
-  function handleCopyObj(): void {
-    if (!result || !canExport || !navigator.clipboard) {
-      return;
-    }
-
-    const text = exportObj(result.mesh);
-    navigator.clipboard.writeText(text).then(
-      () => setStatusNote('OBJ copied to clipboard'),
-      () => setStatusNote('Failed to copy OBJ')
-    );
-  }
-
-  function getObjDownloadName(): string {
+  function getBaseDownloadName(): string {
     if (!selectedFile || selectedFileName === 'No file selected') {
-      return 'mesh.obj';
+      return 'mesh';
     }
 
     const dotIndex = selectedFileName.lastIndexOf('.');
-    const base = dotIndex > 0 ? selectedFileName.slice(0, dotIndex) : selectedFileName;
-    return `${base}.obj`;
+    return dotIndex > 0 ? selectedFileName.slice(0, dotIndex) : selectedFileName;
   }
 
-  function handleDownloadObj(): void {
-    if (!result || !canExport) {
+  function buildExportPayload():
+    | { text: string; mimeType: string; downloadName: string; label: string }
+    | null {
+    if (!result) {
+      return null;
+    }
+
+    const baseName = getBaseDownloadName();
+    if (exportFormat === 'obj') {
+      return {
+        text: exportObj(result.mesh),
+        mimeType: 'text/plain;charset=utf-8',
+        downloadName: `${baseName}.obj`,
+        label: 'OBJ'
+      };
+    }
+
+    return {
+      text: exportGltf(result.mesh, { indexMode: exportIndexMode }),
+      mimeType: 'model/gltf+json;charset=utf-8',
+      downloadName: `${baseName}.gltf`,
+      label: `glTF (${exportIndexMode})`
+    };
+  }
+
+  function handleCopyExport(): void {
+    if (!canExport || !navigator.clipboard) {
+      return;
+    }
+
+    const payload = buildExportPayload();
+    if (!payload || !payload.text) {
+      setStatusNote('Failed to export');
+      return;
+    }
+
+    navigator.clipboard.writeText(payload.text).then(
+      () => setStatusNote(`${payload.label} copied to clipboard`),
+      () => setStatusNote('Failed to copy export')
+    );
+  }
+
+  function handleDownloadExport(): void {
+    if (!canExport) {
       return;
     }
 
     if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
-      setStatusNote('Failed to download OBJ');
+      setStatusNote('Failed to download export');
+      return;
+    }
+
+    const payload = buildExportPayload();
+    if (!payload || !payload.text) {
+      setStatusNote('Failed to export');
       return;
     }
 
     try {
-      const text = exportObj(result.mesh);
-      const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+      const blob = new Blob([payload.text], { type: payload.mimeType });
       const objectUrl = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = objectUrl;
-      link.download = getObjDownloadName();
+      link.download = payload.downloadName;
       document.body.appendChild(link);
       link.click();
       link.remove();
       URL.revokeObjectURL(objectUrl);
-      setStatusNote('OBJ downloaded');
+      setStatusNote(`${payload.label} downloaded`);
     } catch {
-      setStatusNote('Failed to download OBJ');
+      setStatusNote('Failed to download export');
     }
   }
 
@@ -219,11 +257,53 @@ export function App(): JSX.Element {
             <Button variant="outline" onClick={handleResetRenderSettings}>
               Reset render settings
             </Button>
-            <Button variant="outline" onClick={handleCopyObj} disabled={!canExport}>
-              Copy OBJ
+          </div>
+
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="min-w-[150px] space-y-1">
+              <Label htmlFor="export-format">Export Format</Label>
+              <Select
+                value={exportFormat}
+                onValueChange={(value) => {
+                  const next = value as ExportFormat;
+                  setExportFormat(next);
+                  if (next === 'obj') {
+                    setExportIndexMode('indexed');
+                  }
+                }}
+              >
+                <SelectTrigger id="export-format">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="obj">obj</SelectItem>
+                  <SelectItem value="gltf">gltf</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="min-w-[170px] space-y-1">
+              <Label htmlFor="export-topology">Topology</Label>
+              <Select
+                value={exportIndexMode}
+                onValueChange={(value) => setExportIndexMode(value as GltfIndexMode)}
+                disabled={exportFormat === 'obj'}
+              >
+                <SelectTrigger id="export-topology">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="indexed">indexed</SelectItem>
+                  <SelectItem value="non-indexed">non-indexed</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <Button variant="outline" onClick={handleDownloadExport} disabled={!canExport}>
+              Download
             </Button>
-            <Button variant="outline" onClick={handleDownloadObj} disabled={!canExport}>
-              Download OBJ
+            <Button variant="outline" onClick={handleCopyExport} disabled={!canExport}>
+              Copy
             </Button>
           </div>
 
