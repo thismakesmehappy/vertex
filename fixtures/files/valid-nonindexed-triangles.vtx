@@ -1,0 +1,7 @@
+!format vertex-ascii 1.0
+!attribute vertex3
+!primitive triangles
+!end_header
+0 0 0
+1 0 0
+0 1 0

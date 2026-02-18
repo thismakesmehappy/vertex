@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Vertex Fixture Pack</title>
+    <style>
+      body { font-family: Arial, sans-serif; margin: 2rem; }
+      table { border-collapse: collapse; width: 100%; }
+      th, td { border: 1px solid #d4d4d8; padding: 0.5rem; text-align: left; }
+      th { background: #f4f4f5; }
+      code { background: #f4f4f5; padding: 0.1rem 0.25rem; }
+    </style>
+  </head>
+  <body>
+    <h1>Vertex Reference Fixture Pack</h1>
+    <p>Open each fixture file to inspect raw content and expected parse behavior.</p>
+    <table>
+      <thead>
+        <tr>
+          <th>Fixture</th>
+          <th>Category</th>
+          <th>Expected Result</th>
+          <th>Primary Diagnostics</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><a href="./files/valid-indexed.vtx">valid-indexed.vtx</a></td>
+          <td>valid</td>
+          <td>Parse + render success</td>
+          <td><code>none</code></td>
+        </tr>
+        <tr>
+          <td><a href="./files/valid-nonindexed-triangles.vtx">valid-nonindexed-triangles.vtx</a></td>
+          <td>valid</td>
+          <td>Parse + render success</td>
+          <td><code>none</code></td>
+        </tr>
+        <tr>
+          <td><a href="./files/invalid-duplicate-directive.vtx">invalid-duplicate-directive.vtx</a></td>
+          <td>invalid-header</td>
+          <td>Parse error</td>
+          <td><code>VTX-HDR-002</code></td>
+        </tr>
+        <tr>
+          <td><a href="./files/invalid-nan.vtx">invalid-nan.vtx</a></td>
+          <td>invalid-numeric</td>
+          <td>Parse error</td>
+          <td><code>VTX-PARSE-003</code></td>
+        </tr>
+        <tr>
+          <td><a href="./files/invalid-index-range.vtx">invalid-index-range.vtx</a></td>
+          <td>invalid-geometry</td>
+          <td>Validation error</td>
+          <td><code>VTX-GEO-001</code></td>
+        </tr>
+      </tbody>
+    </table>
+  </body>
+</html>

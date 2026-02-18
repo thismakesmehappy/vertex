@@ -1,0 +1,319 @@
+import { DIAGNOSTIC_CODES } from '../diagnostics/codes';
+import type { AttributeDefinition, Diagnostic, MeshData, ParseResult, PrimitiveMode } from '../mesh/types';
+import { parseNumericToken } from './number';
+import { validateMesh } from '../validator/validateMesh';
+
+const KNOWN_DIRECTIVES = new Set([
+  '!format',
+  '!attribute',
+  '!primitive',
+  '!index_base',
+  '!faces',
+  '!vertex_count',
+  '!face_count',
+  '!end_header',
+  '!indices'
+]);
+
+const CORE_ATTRIBUTES: Record<string, { components: number; kind: 'float' | 'int'; known: true }> = {
+  vertex3: { components: 3, kind: 'float', known: true },
+  normal3: { components: 3, kind: 'float', known: true },
+  color3i: { components: 3, kind: 'int', known: true },
+  color4i: { components: 4, kind: 'int', known: true },
+  color3f: { components: 3, kind: 'float', known: true },
+  color4f: { components: 4, kind: 'float', known: true }
+};
+
+function addDiagnostic(
+  diagnostics: Diagnostic[],
+  line: number,
+  code: keyof typeof DIAGNOSTIC_CODES,
+  severity: 'error' | 'warning',
+  message: string,
+  context?: string
+): void {
+  diagnostics.push({ code: DIAGNOSTIC_CODES[code], severity, line, message, context });
+}
+
+function stripComment(line: string): string {
+  const hash = line.indexOf('#');
+  if (hash === -1) {
+    return line;
+  }
+  return line.slice(0, hash);
+}
+
+function parseAttribute(raw: string): AttributeDefinition | null {
+  if (raw in CORE_ATTRIBUTES) {
+    const spec = CORE_ATTRIBUTES[raw];
+    return { name: raw, components: spec.components, kind: spec.kind, known: true };
+  }
+
+  const match = /^([A-Za-z_][\w-]*?)(\d+)([if])?$/.exec(raw);
+  if (!match) {
+    return null;
+  }
+
+  const [, name, countRaw, kindRaw] = match;
+  const components = Number(countRaw);
+  if (!Number.isInteger(components) || components <= 0) {
+    return null;
+  }
+
+  return {
+    name,
+    components,
+    kind: kindRaw === 'i' ? 'int' : 'float',
+    known: false
+  };
+}
+
+export function parseMesh(text: string): ParseResult {
+  const diagnostics: Diagnostic[] = [];
+  const normalized = text.replace(/^\uFEFF/, '');
+  const rawLines = normalized.split(/\r?\n/);
+  const lines = rawLines.map(stripComment);
+
+  const attributes: AttributeDefinition[] = [];
+  const directivesSeen = new Set<string>();
+  let indexBase: 0 | 1 = 0;
+  let primitive: PrimitiveMode = 'triangles';
+  let facesTriangles = false;
+  let vertexCountHint: number | null = null;
+  let faceCountHint: number | null = null;
+  let headerEnd = -1;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const lineNumber = i + 1;
+    const trimmed = lines[i].trim();
+    if (trimmed.length === 0) {
+      continue;
+    }
+
+    if (!trimmed.startsWith('!')) {
+      addDiagnostic(diagnostics, lineNumber, 'HDR_INVALID_VALUE', 'error', 'Expected header directive starting with !', trimmed);
+      continue;
+    }
+
+    const tokens = trimmed.split(/[ \t]+/);
+    const directive = tokens[0];
+
+    if (directive === '!end_header') {
+      headerEnd = i;
+      break;
+    }
+
+    if (!KNOWN_DIRECTIVES.has(directive) && !directive.startsWith('!x-')) {
+      addDiagnostic(diagnostics, lineNumber, 'HDR_UNKNOWN_DIRECTIVE', 'error', `Unknown core directive: ${directive}`);
+      continue;
+    }
+
+    if (directive.startsWith('!x-')) {
+      addDiagnostic(diagnostics, lineNumber, 'HDR_INVALID_VALUE', 'warning', `Ignoring extension directive: ${directive}`);
+      continue;
+    }
+
+    if (directive !== '!attribute') {
+      if (directivesSeen.has(directive)) {
+        addDiagnostic(diagnostics, lineNumber, 'HDR_DUPLICATE_DIRECTIVE', 'error', `Duplicate directive: ${directive}`);
+        continue;
+      }
+      directivesSeen.add(directive);
+    }
+
+    switch (directive) {
+      case '!format': {
+        const format = `${tokens[1] ?? ''} ${tokens[2] ?? ''}`.trim();
+        if (format !== 'vertex-ascii 1.0') {
+          addDiagnostic(diagnostics, lineNumber, 'HDR_INVALID_VALUE', 'error', 'Expected !format vertex-ascii 1.0');
+        }
+        break;
+      }
+      case '!attribute': {
+        const raw = tokens[1];
+        const parsed = raw ? parseAttribute(raw) : null;
+        if (!parsed) {
+          addDiagnostic(diagnostics, lineNumber, 'HDR_INVALID_VALUE', 'error', 'Invalid !attribute syntax', trimmed);
+          break;
+        }
+        attributes.push(parsed);
+        break;
+      }
+      case '!primitive': {
+        const raw = tokens[1] as PrimitiveMode | undefined;
+        if (!raw || !['triangles', 'triangle_strip', 'triangle_fan', 'points'].includes(raw)) {
+          addDiagnostic(diagnostics, lineNumber, 'HDR_INVALID_VALUE', 'error', 'Invalid !primitive value');
+        } else {
+          primitive = raw;
+        }
+        break;
+      }
+      case '!index_base': {
+        const raw = tokens[1];
+        if (raw !== '0' && raw !== '1') {
+          addDiagnostic(diagnostics, lineNumber, 'HDR_INVALID_VALUE', 'error', 'Invalid !index_base value; expected 0 or 1');
+        } else {
+          indexBase = raw === '1' ? 1 : 0;
+        }
+        break;
+      }
+      case '!faces': {
+        if (tokens[1] !== 'triangles') {
+          addDiagnostic(diagnostics, lineNumber, 'HDR_INVALID_VALUE', 'error', 'Only !faces triangles is supported in MVP');
+        } else {
+          facesTriangles = true;
+        }
+        break;
+      }
+      case '!vertex_count': {
+        const value = Number(tokens[1]);
+        if (!Number.isInteger(value) || value < 0) {
+          addDiagnostic(diagnostics, lineNumber, 'HDR_INVALID_VALUE', 'error', 'Invalid !vertex_count value');
+        } else {
+          vertexCountHint = value;
+        }
+        break;
+      }
+      case '!face_count': {
+        const value = Number(tokens[1]);
+        if (!Number.isInteger(value) || value < 0) {
+          addDiagnostic(diagnostics, lineNumber, 'HDR_INVALID_VALUE', 'error', 'Invalid !face_count value');
+        } else {
+          faceCountHint = value;
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  if (headerEnd === -1) {
+    addDiagnostic(diagnostics, 1, 'HDR_MISSING_REQUIRED', 'error', 'Missing !end_header directive');
+  }
+
+  if (!directivesSeen.has('!format')) {
+    addDiagnostic(diagnostics, 1, 'HDR_MISSING_REQUIRED', 'error', 'Missing !format directive');
+  }
+
+  if (attributes.length === 0) {
+    addDiagnostic(diagnostics, 1, 'HDR_MISSING_REQUIRED', 'error', 'At least one !attribute is required');
+  }
+
+  const expectedTokens = attributes.reduce((sum, item) => sum + item.components, 0);
+  const vertexRows: number[][] = [];
+  const indices: number[][] = [];
+  let hasIndices = false;
+
+  let i = headerEnd + 1;
+  for (; i < lines.length; i += 1) {
+    const lineNumber = i + 1;
+    const trimmed = lines[i].trim();
+
+    if (trimmed === '!indices') {
+      hasIndices = true;
+      i += 1;
+      break;
+    }
+
+    if (trimmed.length === 0) {
+      i += 1;
+      break;
+    }
+
+    const tokens = trimmed.split(/[ \t]+/);
+    if (tokens.length !== expectedTokens) {
+      addDiagnostic(diagnostics, lineNumber, 'PARSE_INVALID_TOKEN_COUNT', 'error', `Expected ${expectedTokens} values but got ${tokens.length}`);
+      continue;
+    }
+
+    const row: number[] = [];
+    let cursor = 0;
+    let rowFailed = false;
+    for (const attribute of attributes) {
+      for (let c = 0; c < attribute.components; c += 1) {
+        const raw = tokens[cursor];
+        const value = parseNumericToken(raw, lineNumber, attribute.kind === 'int', diagnostics);
+        cursor += 1;
+        if (value === null) {
+          rowFailed = true;
+          continue;
+        }
+
+        if (attribute.name === 'vertex3' && (value < -1 || value > 1)) {
+          addDiagnostic(diagnostics, lineNumber, 'PARSE_INVALID_NUMBER', 'error', `vertex3 values must be in [-1, 1], got ${value}`);
+          rowFailed = true;
+        }
+
+        if ((attribute.name === 'color3i' || attribute.name === 'color4i') && (value < 0 || value > 255)) {
+          addDiagnostic(diagnostics, lineNumber, 'PARSE_INVALID_NUMBER', 'error', `Integer color value out of range [0,255], got ${value}`);
+          rowFailed = true;
+        }
+
+        if ((attribute.name === 'color3f' || attribute.name === 'color4f') && (value < 0 || value > 1)) {
+          addDiagnostic(diagnostics, lineNumber, 'PARSE_INVALID_NUMBER', 'error', `Float color value out of range [0,1], got ${value}`);
+          rowFailed = true;
+        }
+
+        row.push(value);
+      }
+    }
+
+    if (!rowFailed) {
+      vertexRows.push(row);
+    }
+  }
+
+  for (; i < lines.length; i += 1) {
+    const lineNumber = i + 1;
+    const trimmed = lines[i].trim();
+
+    if (trimmed.length === 0) {
+      continue;
+    }
+
+    const tokens = trimmed.split(/[ \t]+/);
+    if (tokens.length !== 3) {
+      addDiagnostic(diagnostics, lineNumber, 'PARSE_INVALID_TOKEN_COUNT', 'error', 'Each index row must have exactly 3 integer indices');
+      continue;
+    }
+
+    const tri: number[] = [];
+    let failed = false;
+    for (const token of tokens) {
+      const value = parseNumericToken(token, lineNumber, true, diagnostics);
+      if (value === null) {
+        failed = true;
+        continue;
+      }
+      tri.push(value);
+    }
+
+    if (!failed) {
+      indices.push(tri);
+    }
+  }
+
+  if (hasIndices && primitive !== 'triangles') {
+    addDiagnostic(diagnostics, headerEnd + 1, 'HDR_INVALID_VALUE', 'error', '!primitive is not allowed when !indices section exists');
+  }
+
+  if (hasIndices && !facesTriangles) {
+    addDiagnostic(diagnostics, headerEnd + 1, 'HDR_MISSING_REQUIRED', 'error', '!faces triangles is required when !indices exists');
+  }
+
+  const mesh: MeshData = {
+    attributes,
+    vertexRows,
+    indices,
+    primitive,
+    indexBase,
+    source: text
+  };
+
+  validateMesh(mesh, diagnostics, vertexCountHint, faceCountHint);
+
+  diagnostics.sort((a, b) => a.line - b.line || a.code.localeCompare(b.code));
+
+  return { mesh, diagnostics };
+}
