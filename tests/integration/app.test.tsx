@@ -1,5 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { vi } from 'vitest';
 import { App } from '../../src/App';
 
 const VALID_FILE_CONTENT = `!format vertex-ascii 1.0
@@ -11,11 +12,17 @@ const VALID_FILE_CONTENT = `!format vertex-ascii 1.0
 describe('App integration scaffold', () => {
   it('keeps UI settings across reload', async () => {
     const user = userEvent.setup();
+    const liveFile = new File([VALID_FILE_CONTENT], 'mesh.vtx', { type: 'text/plain' });
+    const liveHandle = {
+      name: 'mesh.vtx',
+      getFile: vi.fn().mockResolvedValue(liveFile)
+    };
+    const originalOpenPicker = (window as Window & { showOpenFilePicker?: unknown }).showOpenFilePicker;
+    (window as Window & { showOpenFilePicker?: unknown }).showOpenFilePicker = vi.fn().mockResolvedValue([liveHandle]);
     render(<App />);
 
-    const fileInput = screen.getByLabelText('Mesh File');
-    const file = new File([VALID_FILE_CONTENT], 'mesh.vtx', { type: 'text/plain' });
-    await user.upload(fileInput, file);
+    await user.click(screen.getByRole('button', { name: 'Open File' }));
+    expect(await screen.findByText(/Selected: mesh\.vtx/)).toBeInTheDocument();
 
     const projection = screen.getByRole('combobox', { name: 'Projection' });
     await user.click(projection);
@@ -24,6 +31,7 @@ describe('App integration scaffold', () => {
     await user.click(screen.getByRole('button', { name: 'Reload' }));
 
     expect(screen.getByRole('combobox', { name: 'Projection' })).toHaveTextContent('orthographic');
+    (window as Window & { showOpenFilePicker?: unknown }).showOpenFilePicker = originalOpenPicker;
   });
 
   it('loads a file and shows diagnostics summary', async () => {
@@ -40,6 +48,7 @@ describe('App integration scaffold', () => {
     expect(screen.getByRole('button', { name: 'Fit to mesh' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Download' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Copy' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Reload' })).not.toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: 'Export Format' })).toHaveTextContent('obj');
     expect(screen.getByRole('combobox', { name: 'Topology' })).toHaveTextContent('indexed');
   });
@@ -84,7 +93,7 @@ describe('App integration scaffold', () => {
     expect(screen.getByRole('combobox', { name: 'Topology' })).toHaveTextContent('indexed');
 
     await user.click(screen.getByRole('combobox', { name: 'Export Format' }));
-    await user.click(screen.getByRole('option', { name: 'gltf' }));
+    await user.click(screen.getByRole('option', { name: /gltf/i }));
 
     await user.click(screen.getByRole('combobox', { name: 'Topology' }));
     await user.click(screen.getByRole('option', { name: 'non-indexed' }));

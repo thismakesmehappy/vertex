@@ -1,4 +1,4 @@
-import { type ChangeEvent, useMemo, useState } from 'react';
+import { type ChangeEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, AlertDescription, AlertTitle } from './components/ui/alert';
 import { Badge } from './components/ui/badge';
 import { Button } from './components/ui/button';
@@ -20,7 +20,17 @@ type CullingMode = 'none' | 'back' | 'front';
 type HandednessMode = 'right-handed' | 'left-handed';
 type WindingMode = 'CCW' | 'CW';
 type ShadingMode = 'unlit' | 'flat' | 'smooth';
-type ExportFormat = 'obj' | 'gltf';
+type ExportFormat = 'vtx' | 'obj' | 'gltf';
+type ParseMode = 'manual' | 'auto';
+type WritableHandle = {
+  write: (data: string) => Promise<void>;
+  close: () => Promise<void>;
+};
+type LiveFileHandle = {
+  getFile: () => Promise<File>;
+  name: string;
+  createWritable?: () => Promise<WritableHandle>;
+};
 
 export function App(): JSX.Element {
   const ROTATION_Y_MIN = -180;
@@ -29,9 +39,11 @@ export function App(): JSX.Element {
   const ROTATION_X_MAX = 90;
   const CAMERA_RADIUS_MIN = 1;
   const CAMERA_RADIUS_MAX = 4;
-
-  const [sourceText, setSourceText] = useState('');
+  const [editorText, setEditorText] = useState('');
+  const [fileBaselineText, setFileBaselineText] = useState('');
+  const [lastParsedSource, setLastParsedSource] = useState('');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [liveFileHandle, setLiveFileHandle] = useState<LiveFileHandle | null>(null);
   const [selectedFileName, setSelectedFileName] = useState<string>('No file selected');
   const [result, setResult] = useState<ParseResult | null>(null);
   const [meshVisible, setMeshVisible] = useState<boolean>(false);
@@ -52,25 +64,91 @@ export function App(): JSX.Element {
   const [fitRequestKey, setFitRequestKey] = useState<number>(0);
   const [exportFormat, setExportFormat] = useState<ExportFormat>('obj');
   const [exportIndexMode, setExportIndexMode] = useState<GltfIndexMode>('indexed');
+  const [parseMode, setParseMode] = useState<ParseMode>('manual');
+  const [lastExportedKeys, setLastExportedKeys] = useState<{ vtx: string; obj: string; gltf: string }>({
+    vtx: '',
+    obj: '',
+    gltf: ''
+  });
+
+  const capabilityWindow = window as Window & {
+    showOpenFilePicker?: () => Promise<LiveFileHandle[]>;
+    showSaveFilePicker?: () => Promise<LiveFileHandle>;
+  };
+  const supportsFileHandleOpen = typeof capabilityWindow.showOpenFilePicker === 'function';
+  const supportsFileHandleSaveAs = typeof capabilityWindow.showSaveFilePicker === 'function';
+  const canSaveToSameFile = Boolean(liveFileHandle && typeof liveFileHandle.createWritable === 'function');
+  const showVtxExport = !supportsFileHandleOpen;
+  const sourceFileDirty = Boolean(selectedFile && editorText !== fileBaselineText);
+  const structuredExportDirty = editorText !== lastParsedSource;
+  const exportDirty = {
+    vtx: editorText.length > 0 && lastExportedKeys.vtx !== editorText,
+    obj: editorText.length > 0 && (structuredExportDirty || lastExportedKeys.obj !== lastParsedSource),
+    gltf:
+      editorText.length > 0 &&
+      (structuredExportDirty || lastExportedKeys.gltf !== `${lastParsedSource}::${exportIndexMode}`)
+  };
+  const unsavedTargets: string[] = [];
+  if (sourceFileDirty) {
+    unsavedTargets.push('source file');
+  }
+  if (showVtxExport && exportDirty.vtx) {
+    unsavedTargets.push('vtx');
+  }
+  if (exportDirty.obj) {
+    unsavedTargets.push('obj');
+  }
+  if (exportDirty.gltf) {
+    unsavedTargets.push('gltf');
+  }
+  const unsavedSummary = unsavedTargets.length > 0 ? unsavedTargets.join(', ') : 'none';
 
   const diagnostics = result?.diagnostics ?? [];
   const errorCount = useMemo(() => diagnostics.filter((item) => item.severity === 'error').length, [diagnostics]);
   const warningCount = diagnostics.length - errorCount;
   const statusIsError = statusNote.toLowerCase().includes('failed') || errorCount > 0;
 
-  function applyParse(source: string, action: 'load' | 'reload'): void {
+  const applyParse = useCallback((source: string, action: 'load' | 'reload' | 'parse'): void => {
     const parsed = parseMesh(source);
-    setSourceText(source);
+    setLastParsedSource(source);
     setResult(parsed);
     setMeshVisible(true);
 
     if (parsed.diagnostics.some((item) => item.severity === 'error')) {
-      setStatusNote(action === 'load' ? 'Loaded with errors' : 'Reload completed with errors');
+      if (action === 'load') {
+        setStatusNote('Loaded with errors');
+      } else if (action === 'reload') {
+        setStatusNote('Reload completed with errors');
+      } else {
+        setStatusNote('Parse completed with errors');
+      }
       return;
     }
 
-    setStatusNote(action === 'load' ? 'Mesh loaded successfully' : 'Reload completed successfully');
-  }
+    if (action === 'load') {
+      setStatusNote('Mesh loaded successfully');
+    } else if (action === 'reload') {
+      setStatusNote('Reload completed successfully');
+    } else {
+      setStatusNote('Parse completed successfully');
+    }
+  }, []);
+
+  useEffect(() => {
+    if (parseMode !== 'auto') {
+      return;
+    }
+
+    if (editorText.length === 0 || editorText === lastParsedSource) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      applyParse(editorText, 'parse');
+    }, 250);
+
+    return () => window.clearTimeout(timer);
+  }, [applyParse, editorText, lastParsedSource, parseMode]);
 
   function readFileWithFileReader(file: File): Promise<string> {
     return new Promise((resolve, reject) => {
@@ -93,18 +171,26 @@ export function App(): JSX.Element {
     return readFileWithFileReader(file);
   }
 
-  async function handleFileSelection(file: File): Promise<void> {
+  async function handleFileSelection(file: File, handle: LiveFileHandle | null = null): Promise<void> {
     try {
       const text = await readFileAsText(file);
       setSelectedFile(file);
+      setLiveFileHandle(handle);
       setSelectedFileName(file.name);
+      setEditorText(text);
+      setFileBaselineText(text);
+      setLastExportedKeys({ vtx: '', obj: '', gltf: '' });
       applyParse(text, 'load');
     } catch {
       setSelectedFile(null);
+      setLiveFileHandle(null);
       setSelectedFileName('No file selected');
       setResult(null);
       setMeshVisible(false);
-      setSourceText('');
+      setEditorText('');
+      setFileBaselineText('');
+      setLastParsedSource('');
+      setLastExportedKeys({ vtx: '', obj: '', gltf: '' });
       setStatusNote('Failed to read selected file. Mesh cleared.');
     }
   }
@@ -114,18 +200,54 @@ export function App(): JSX.Element {
     if (!file) {
       return;
     }
-    await handleFileSelection(file);
+    await handleFileSelection(file, null);
   }
 
-  async function handleReload(): Promise<void> {
-    if (!selectedFile) {
-      setMeshVisible(false);
-      setStatusNote('Reload failed. No file selected. Mesh cleared.');
+  async function handleOpenLiveFile(): Promise<void> {
+    if (!supportsFileHandleOpen) {
+      setStatusNote('Live file reload is not supported in this browser. Use Mesh File input.');
       return;
     }
 
     try {
-      const latestText = await readFileAsText(selectedFile);
+      const handles = await capabilityWindow.showOpenFilePicker!();
+      const handle = handles[0];
+      if (!handle) {
+        return;
+      }
+
+      const file = await handle.getFile();
+      await handleFileSelection(file, handle);
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') {
+        return;
+      }
+      setStatusNote('Live file open failed.');
+    }
+  }
+
+  async function handleReload(): Promise<void> {
+    if (!liveFileHandle) {
+      setStatusNote('Reload is only available when file handles are supported.');
+      return;
+    }
+
+    if (editorText !== fileBaselineText) {
+      const shouldDiscard = window.confirm(
+        'You have unsaved editor changes. Reload will discard them and load the latest file from disk. Continue?'
+      );
+      if (!shouldDiscard) {
+        return;
+      }
+    }
+
+    try {
+      const latestFile = await liveFileHandle.getFile();
+      const latestText = await readFileAsText(latestFile);
+      setSelectedFile(latestFile);
+      setSelectedFileName(latestFile.name);
+      setEditorText(latestText);
+      setFileBaselineText(latestText);
       applyParse(latestText, 'reload');
     } catch {
       setMeshVisible(false);
@@ -133,7 +255,73 @@ export function App(): JSX.Element {
     }
   }
 
-  const canExport = meshVisible && Boolean(result);
+  async function handleSaveToSameFile(): Promise<void> {
+    if (!liveFileHandle || typeof liveFileHandle.createWritable !== 'function') {
+      setStatusNote('Save to same file is unavailable in this browser.');
+      return;
+    }
+
+    const shouldSave = window.confirm('Overwrite the current file on disk with editor contents?');
+    if (!shouldSave) {
+      return;
+    }
+
+    try {
+      const writable = await liveFileHandle.createWritable();
+      await writable.write(editorText);
+      await writable.close();
+      const latestFile = await liveFileHandle.getFile();
+      setSelectedFile(latestFile);
+      setSelectedFileName(latestFile.name);
+      setFileBaselineText(editorText);
+      setStatusNote(`Saved to ${latestFile.name}`);
+    } catch {
+      setStatusNote('Save failed.');
+    }
+  }
+
+  async function handleSaveAsNewFile(): Promise<void> {
+    if (!supportsFileHandleSaveAs) {
+      setStatusNote('Save As is unavailable in this browser. Use Export VTX instead.');
+      return;
+    }
+
+    try {
+      const handle = await capabilityWindow.showSaveFilePicker!();
+      if (!handle || typeof handle.createWritable !== 'function') {
+        setStatusNote('Save As failed.');
+        return;
+      }
+      const writable = await handle.createWritable();
+      await writable.write(editorText);
+      await writable.close();
+      const latestFile = await handle.getFile();
+      setLiveFileHandle(handle);
+      setSelectedFile(latestFile);
+      setSelectedFileName(latestFile.name);
+      setFileBaselineText(editorText);
+      setStatusNote(`Saved as ${latestFile.name}`);
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') {
+        return;
+      }
+      setStatusNote('Save As failed.');
+    }
+  }
+
+  function handleParseEditor(): void {
+    if (editorText.trim().length === 0) {
+      setResult(null);
+      setMeshVisible(false);
+      setLastParsedSource('');
+      setLastExportedKeys({ vtx: '', obj: '', gltf: '' });
+      setStatusNote('Editor is empty. Mesh cleared.');
+      return;
+    }
+    applyParse(editorText, 'parse');
+  }
+
+  const canExport = exportFormat === 'vtx' ? editorText.length > 0 : meshVisible && Boolean(result);
 
   function getBaseDownloadName(): string {
     if (!selectedFile || selectedFileName === 'No file selected') {
@@ -147,11 +335,20 @@ export function App(): JSX.Element {
   function buildExportPayload():
     | { text: string; mimeType: string; downloadName: string; label: string }
     | null {
+    const baseName = getBaseDownloadName();
+    if (exportFormat === 'vtx') {
+      return {
+        text: editorText,
+        mimeType: 'text/plain;charset=utf-8',
+        downloadName: `${baseName}.vtx`,
+        label: 'VTX'
+      };
+    }
+
     if (!result) {
       return null;
     }
 
-    const baseName = getBaseDownloadName();
     if (exportFormat === 'obj') {
       return {
         text: exportObj(result.mesh),
@@ -174,6 +371,11 @@ export function App(): JSX.Element {
       return;
     }
 
+    if (exportFormat !== 'vtx' && structuredExportDirty) {
+      setStatusNote('OBJ/glTF export is stale. Parse editor text first.');
+      return;
+    }
+
     const payload = buildExportPayload();
     if (!payload || !payload.text) {
       setStatusNote('Failed to export');
@@ -181,13 +383,27 @@ export function App(): JSX.Element {
     }
 
     navigator.clipboard.writeText(payload.text).then(
-      () => setStatusNote(`${payload.label} copied to clipboard`),
+      () => {
+        if (exportFormat === 'vtx') {
+          setLastExportedKeys((prev) => ({ ...prev, vtx: editorText }));
+        } else if (exportFormat === 'obj') {
+          setLastExportedKeys((prev) => ({ ...prev, obj: lastParsedSource }));
+        } else {
+          setLastExportedKeys((prev) => ({ ...prev, gltf: `${lastParsedSource}::${exportIndexMode}` }));
+        }
+        setStatusNote(`${payload.label} copied to clipboard`);
+      },
       () => setStatusNote('Failed to copy export')
     );
   }
 
   function handleDownloadExport(): void {
     if (!canExport) {
+      return;
+    }
+
+    if (exportFormat !== 'vtx' && structuredExportDirty) {
+      setStatusNote('OBJ/glTF export is stale. Parse editor text first.');
       return;
     }
 
@@ -212,6 +428,13 @@ export function App(): JSX.Element {
       link.click();
       link.remove();
       URL.revokeObjectURL(objectUrl);
+      if (exportFormat === 'vtx') {
+        setLastExportedKeys((prev) => ({ ...prev, vtx: editorText }));
+      } else if (exportFormat === 'obj') {
+        setLastExportedKeys((prev) => ({ ...prev, obj: lastParsedSource }));
+      } else {
+        setLastExportedKeys((prev) => ({ ...prev, gltf: `${lastParsedSource}::${exportIndexMode}` }));
+      }
       setStatusNote(`${payload.label} downloaded`);
     } catch {
       setStatusNote('Failed to download export');
@@ -275,28 +498,61 @@ export function App(): JSX.Element {
         <CardContent className="space-y-4">
           <div className="space-y-2">
             <Label htmlFor="mesh-file">Mesh File</Label>
-            <Input
-              id="mesh-file"
-              type="file"
-              accept=".vtx,.txt,.mesh,text/plain"
-              onChange={(event) => {
-                void handleFileInputChange(event);
-              }}
-            />
+            {supportsFileHandleOpen ? (
+              <Button variant="outline" size="sm" onClick={() => void handleOpenLiveFile()}>
+                Open File
+              </Button>
+            ) : (
+              <Input
+                id="mesh-file"
+                type="file"
+                accept=".vtx,.txt,.mesh,text/plain"
+                onChange={(event) => {
+                  void handleFileInputChange(event);
+                }}
+              />
+            )}
             <p className="text-xs text-muted-foreground">Selected: {selectedFileName}</p>
+            <p className="text-xs text-muted-foreground">
+              Reload source: {liveFileHandle ? 'live file handle' : selectedFile ? 'file snapshot' : 'none'}
+            </p>
           </div>
 
           <Separator />
 
           <div className="flex flex-wrap gap-2">
-            <Button variant="outline" onClick={() => void handleReload()}>
-              Reload
-            </Button>
+            {supportsFileHandleOpen ? (
+              <Button variant="outline" onClick={() => void handleReload()} disabled={!liveFileHandle}>
+                Reload
+              </Button>
+            ) : null}
+            {canSaveToSameFile ? (
+              <Button variant="outline" onClick={() => void handleSaveToSameFile()}>
+                Save {sourceFileDirty ? <span className="text-red-600">●</span> : null}
+              </Button>
+            ) : null}
+            {supportsFileHandleSaveAs ? (
+              <Button variant="outline" onClick={() => void handleSaveAsNewFile()}>
+                Save As {sourceFileDirty ? <span className="text-red-600">●</span> : null}
+              </Button>
+            ) : null}
             <Button variant="outline" onClick={handleFitToMesh} disabled={!canExport}>
               Fit to mesh
             </Button>
             <Button variant="outline" onClick={handleResetRenderSettings}>
               Reset render settings
+            </Button>
+            <Select value={parseMode} onValueChange={(value) => setParseMode(value as ParseMode)}>
+              <SelectTrigger id="parse-mode" className="w-[160px]">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="manual">parse on action</SelectItem>
+                <SelectItem value="auto">auto-parse</SelectItem>
+              </SelectContent>
+            </Select>
+            <Button variant="outline" onClick={handleParseEditor} disabled={parseMode === 'auto'}>
+              Parse
             </Button>
           </div>
 
@@ -308,17 +564,38 @@ export function App(): JSX.Element {
                 onValueChange={(value) => {
                   const next = value as ExportFormat;
                   setExportFormat(next);
-                  if (next === 'obj') {
+                  if (next !== 'gltf') {
                     setExportIndexMode('indexed');
                   }
                 }}
               >
                 <SelectTrigger id="export-format">
-                  <SelectValue />
+                  <div className="flex items-center gap-2">
+                    <span className={exportDirty[exportFormat] ? 'text-red-600' : 'text-transparent'}>●</span>
+                    <span>{exportFormat}</span>
+                  </div>
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="obj">obj</SelectItem>
-                  <SelectItem value="gltf">gltf</SelectItem>
+                  {showVtxExport ? (
+                    <SelectItem value="vtx">
+                      <span className="inline-flex items-center gap-2">
+                        <span className={exportDirty.vtx ? 'text-red-600' : 'text-transparent'}>●</span>
+                        <span>vtx</span>
+                      </span>
+                    </SelectItem>
+                  ) : null}
+                  <SelectItem value="obj">
+                    <span className="inline-flex items-center gap-2">
+                      <span className={exportDirty.obj ? 'text-red-600' : 'text-transparent'}>●</span>
+                      <span>obj</span>
+                    </span>
+                  </SelectItem>
+                  <SelectItem value="gltf">
+                    <span className="inline-flex items-center gap-2">
+                      <span className={exportDirty.gltf ? 'text-red-600' : 'text-transparent'}>●</span>
+                      <span>gltf</span>
+                    </span>
+                  </SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -328,7 +605,7 @@ export function App(): JSX.Element {
               <Select
                 value={exportIndexMode}
                 onValueChange={(value) => setExportIndexMode(value as GltfIndexMode)}
-                disabled={exportFormat === 'obj'}
+                disabled={exportFormat !== 'gltf'}
               >
                 <SelectTrigger id="export-topology">
                   <SelectValue />
@@ -349,8 +626,13 @@ export function App(): JSX.Element {
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="mesh-preview">Loaded Source (Read-only)</Label>
-            <Textarea id="mesh-preview" className="h-40" value={sourceText} readOnly />
+            <Label htmlFor="mesh-preview">Editor</Label>
+            <Textarea
+              id="mesh-preview"
+              className="h-56 resize-none font-mono leading-6"
+              value={editorText}
+              onChange={(event) => setEditorText(event.target.value)}
+            />
           </div>
 
           <Separator />
@@ -554,6 +836,7 @@ export function App(): JSX.Element {
               <Badge variant={errorCount > 0 ? 'destructive' : 'secondary'}>Errors: {errorCount}</Badge>
               <Badge variant={warningCount > 0 ? 'outline' : 'secondary'}>Warnings: {warningCount}</Badge>
               <Badge variant="outline">File: {selectedFileName}</Badge>
+              <Badge variant={unsavedTargets.length > 0 ? 'destructive' : 'secondary'}>Unsaved changes: {unsavedSummary}</Badge>
             </AlertDescription>
           </Alert>
         </CardContent>
