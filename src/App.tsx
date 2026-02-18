@@ -25,6 +25,7 @@ export function App(): JSX.Element {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [selectedFileName, setSelectedFileName] = useState<string>('No file selected');
   const [result, setResult] = useState<ParseResult | null>(null);
+  const [meshVisible, setMeshVisible] = useState<boolean>(false);
   const [statusNote, setStatusNote] = useState<string>('Select a mesh file to begin');
 
   const [projection, setProjection] = useState<ProjectionMode>('perspective');
@@ -47,6 +48,7 @@ export function App(): JSX.Element {
     const parsed = parseMesh(source);
     setSourceText(source);
     setResult(parsed);
+    setMeshVisible(true);
 
     if (parsed.diagnostics.some((item) => item.severity === 'error')) {
       setStatusNote(action === 'load' ? 'Loaded with errors' : 'Reload completed with errors');
@@ -56,17 +58,25 @@ export function App(): JSX.Element {
     setStatusNote(action === 'load' ? 'Mesh loaded successfully' : 'Reload completed successfully');
   }
 
-  function readFileAsText(file: File): Promise<string> {
-    if (typeof file.text === 'function') {
-      return file.text();
-    }
-
+  function readFileWithFileReader(file: File): Promise<string> {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(String(reader.result ?? ''));
       reader.onerror = () => reject(new Error('FileReader failed'));
       reader.readAsText(file);
     });
+  }
+
+  async function readFileAsText(file: File): Promise<string> {
+    if (typeof file.text === 'function') {
+      try {
+        return await file.text();
+      } catch {
+        return readFileWithFileReader(file);
+      }
+    }
+
+    return readFileWithFileReader(file);
   }
 
   async function handleFileSelection(file: File): Promise<void> {
@@ -79,6 +89,7 @@ export function App(): JSX.Element {
       setSelectedFile(null);
       setSelectedFileName('No file selected');
       setResult(null);
+      setMeshVisible(false);
       setSourceText('');
       setStatusNote('Failed to read selected file. Mesh cleared.');
     }
@@ -94,7 +105,7 @@ export function App(): JSX.Element {
 
   async function handleReload(): Promise<void> {
     if (!selectedFile) {
-      setResult(null);
+      setMeshVisible(false);
       setStatusNote('Reload failed. No file selected. Mesh cleared.');
       return;
     }
@@ -103,13 +114,15 @@ export function App(): JSX.Element {
       const latestText = await readFileAsText(selectedFile);
       applyParse(latestText, 'reload');
     } catch {
-      setResult(null);
+      setMeshVisible(false);
       setStatusNote('Reload failed. Mesh cleared.');
     }
   }
 
+  const canExport = meshVisible && Boolean(result);
+
   function handleCopyObj(): void {
-    if (!result || !navigator.clipboard) {
+    if (!result || !canExport || !navigator.clipboard) {
       return;
     }
 
@@ -131,7 +144,7 @@ export function App(): JSX.Element {
   }
 
   function handleDownloadObj(): void {
-    if (!result) {
+    if (!result || !canExport) {
       return;
     }
 
@@ -200,16 +213,16 @@ export function App(): JSX.Element {
             <Button variant="outline" onClick={() => void handleReload()}>
               Reload
             </Button>
-            <Button variant="outline" onClick={handleFitToMesh} disabled={!result}>
+            <Button variant="outline" onClick={handleFitToMesh} disabled={!canExport}>
               Fit to mesh
             </Button>
             <Button variant="outline" onClick={handleResetRenderSettings}>
               Reset render settings
             </Button>
-            <Button variant="outline" onClick={handleCopyObj} disabled={!result}>
+            <Button variant="outline" onClick={handleCopyObj} disabled={!canExport}>
               Copy OBJ
             </Button>
-            <Button variant="outline" onClick={handleDownloadObj} disabled={!result}>
+            <Button variant="outline" onClick={handleDownloadObj} disabled={!canExport}>
               Download OBJ
             </Button>
           </div>
@@ -355,7 +368,7 @@ export function App(): JSX.Element {
 
       <section className="space-y-4">
         <MeshViewport
-          mesh={result?.mesh ?? null}
+          mesh={meshVisible ? result?.mesh ?? null : null}
           diagnostics={diagnostics}
           width={width}
           height={height}
