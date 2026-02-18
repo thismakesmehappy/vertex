@@ -1,0 +1,21 @@
+# @fixture: valid-tetrahedron-nonindexed
+# @category: valid-geometry
+# @expected: parse + render success (non-indexed triangles with color4i)
+# @primary_diagnostic: none
+!format vertex-ascii 1.0
+!attribute vertex3
+!attribute color4i
+!primitive triangles
+!end_header
+0 0.7 0 255 128 64 255
+-0.6 -0.4 0.6 64 128 255 255
+0.6 -0.4 0.6 64 255 128 255
+0 0.7 0 255 128 64 255
+0.6 -0.4 0.6 64 255 128 255
+0 -0.4 -0.7 255 64 128 255
+0 0.7 0 255 128 64 255
+0 -0.4 -0.7 255 64 128 255
+-0.6 -0.4 0.6 64 128 255 255
+-0.6 -0.4 0.6 64 128 255 255
+0 -0.4 -0.7 255 64 128 255
+0.6 -0.4 0.6 64 255 128 255

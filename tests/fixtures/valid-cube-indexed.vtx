@@ -1,3 +1,7 @@
+# @fixture: valid-cube-indexed
+# @category: valid-geometry
+# @expected: parse + render success (indexed cube with color4i)
+# @primary_diagnostic: none
 !format vertex-ascii 1.0
 !attribute vertex3
 !attribute color4i

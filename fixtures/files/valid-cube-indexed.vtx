@@ -1,0 +1,31 @@
+# @fixture: valid-cube-indexed
+# @category: valid-geometry
+# @expected: parse + render success (indexed cube with color4i)
+# @primary_diagnostic: none
+!format vertex-ascii 1.0
+!attribute vertex3
+!attribute color4i
+!index_base 0
+!faces triangles
+!end_header
+-0.5 -0.5 -0.5 255 0 0 255
+0.5 -0.5 -0.5 0 255 0 255
+0.5 0.5 -0.5 0 0 255 255
+-0.5 0.5 -0.5 255 255 0 255
+-0.5 -0.5 0.5 255 0 255 255
+0.5 -0.5 0.5 0 255 255 255
+0.5 0.5 0.5 255 255 255 255
+-0.5 0.5 0.5 128 128 128 255
+!indices
+0 2 1
+0 3 2
+4 5 6
+4 6 7
+0 4 7
+0 7 3
+1 2 6
+1 6 5
+0 1 5
+0 5 4
+3 7 6
+3 6 2

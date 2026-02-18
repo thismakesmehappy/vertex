@@ -1,3 +1,7 @@
+# @fixture: valid-pyramid-index1
+# @category: valid-geometry
+# @expected: parse + render success (index_base 1, color4i)
+# @primary_diagnostic: none
 !format vertex-ascii 1.0
 !attribute vertex3
 !attribute color4i

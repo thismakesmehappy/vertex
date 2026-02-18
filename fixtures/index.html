@@ -5,16 +5,51 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Vertex Fixture Pack</title>
     <style>
-      body { font-family: Arial, sans-serif; margin: 2rem; }
-      table { border-collapse: collapse; width: 100%; }
-      th, td { border: 1px solid #d4d4d8; padding: 0.5rem; text-align: left; }
-      th { background: #f4f4f5; }
-      code { background: #f4f4f5; padding: 0.1rem 0.25rem; }
+      body {
+        font-family: Arial, sans-serif;
+        margin: 2rem;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+      }
+      th,
+      td {
+        border: 1px solid #d4d4d8;
+        padding: 0.5rem;
+        text-align: left;
+        vertical-align: top;
+      }
+      th {
+        background: #f4f4f5;
+      }
+      code {
+        background: #f4f4f5;
+        padding: 0.1rem 0.25rem;
+      }
+      .error {
+        color: #b91c1c;
+      }
+      .muted {
+        color: #71717a;
+      }
+      pre {
+        margin: 0.5rem 0 0;
+        max-height: 18rem;
+        overflow: auto;
+        background: #fafafa;
+        border: 1px solid #e4e4e7;
+        padding: 0.75rem;
+      }
     </style>
   </head>
   <body>
     <h1>Vertex Reference Fixture Pack</h1>
-    <p>Open each fixture file to inspect raw content and expected parse behavior.</p>
+    <p class="muted">
+      This page automatically loads fixtures from <code>fixtures/files</code> and reads metadata headers from each
+      file.
+    </p>
+
     <table>
       <thead>
         <tr>
@@ -22,40 +57,111 @@
           <th>Category</th>
           <th>Expected Result</th>
           <th>Primary Diagnostics</th>
+          <th>Preview</th>
         </tr>
       </thead>
-      <tbody>
+      <tbody id="fixture-rows">
         <tr>
-          <td><a href="./files/valid-indexed.vtx">valid-indexed.vtx</a></td>
-          <td>valid</td>
-          <td>Parse + render success</td>
-          <td><code>none</code></td>
-        </tr>
-        <tr>
-          <td><a href="./files/valid-nonindexed-triangles.vtx">valid-nonindexed-triangles.vtx</a></td>
-          <td>valid</td>
-          <td>Parse + render success</td>
-          <td><code>none</code></td>
-        </tr>
-        <tr>
-          <td><a href="./files/invalid-duplicate-directive.vtx">invalid-duplicate-directive.vtx</a></td>
-          <td>invalid-header</td>
-          <td>Parse error</td>
-          <td><code>VTX-HDR-002</code></td>
-        </tr>
-        <tr>
-          <td><a href="./files/invalid-nan.vtx">invalid-nan.vtx</a></td>
-          <td>invalid-numeric</td>
-          <td>Parse error</td>
-          <td><code>VTX-PARSE-003</code></td>
-        </tr>
-        <tr>
-          <td><a href="./files/invalid-index-range.vtx">invalid-index-range.vtx</a></td>
-          <td>invalid-geometry</td>
-          <td>Validation error</td>
-          <td><code>VTX-GEO-001</code></td>
+          <td colspan="5">Loading fixtures...</td>
         </tr>
       </tbody>
     </table>
+
+    <script>
+      const FILES = [
+        "invalid-duplicate-directive.vtx",
+        "invalid-index-range.vtx",
+        "invalid-nan.vtx",
+        "valid-indexed.vtx",
+        "valid-nonindexed-triangles.vtx",
+        "valid-cube-indexed.vtx",
+        "valid-pyramid-index1.vtx",
+        "valid-tetrahedron-nonindexed.vtx"
+      ];
+
+      function escapeHtml(value) {
+        return value
+          .replaceAll("&", "&amp;")
+          .replaceAll("<", "&lt;")
+          .replaceAll(">", "&gt;")
+          .replaceAll('"', "&quot;")
+          .replaceAll("'", "&#039;");
+      }
+
+      function parseMetadata(text) {
+        const metadata = {
+          category: "unknown",
+          expected: "unknown",
+          diagnostic: "unknown"
+        };
+
+        const lines = text.split(/\r?\n/);
+        for (const line of lines) {
+          const match = /^#\s*@([a-z_]+):\s*(.+)\s*$/.exec(line);
+          if (!match) {
+            if (!line.startsWith("#")) {
+              break;
+            }
+            continue;
+          }
+
+          const key = match[1];
+          const value = match[2];
+          if (key === "category") {
+            metadata.category = value;
+          } else if (key === "expected") {
+            metadata.expected = value;
+          } else if (key === "primary_diagnostic") {
+            metadata.diagnostic = value;
+          }
+        }
+
+        return metadata;
+      }
+
+      async function loadFixtureRow(fileName) {
+        const path = `./files/${fileName}`;
+        try {
+          const response = await fetch(path, { cache: "no-store" });
+          if (!response.ok) {
+            throw new Error(`HTTP ${response.status}`);
+          }
+
+          const text = await response.text();
+          const metadata = parseMetadata(text);
+          const preview = escapeHtml(text);
+
+          return `
+            <tr>
+              <td><a href="${path}">${fileName}</a></td>
+              <td>${escapeHtml(metadata.category)}</td>
+              <td>${escapeHtml(metadata.expected)}</td>
+              <td><code>${escapeHtml(metadata.diagnostic)}</code></td>
+              <td>
+                <details>
+                  <summary>Show file</summary>
+                  <pre><code>${preview}</code></pre>
+                </details>
+              </td>
+            </tr>
+          `;
+        } catch (error) {
+          return `
+            <tr>
+              <td><a href="${path}">${fileName}</a></td>
+              <td class="error" colspan="4">Failed to load fixture: ${escapeHtml(String(error.message || error))}</td>
+            </tr>
+          `;
+        }
+      }
+
+      async function renderFixtures() {
+        const tbody = document.getElementById("fixture-rows");
+        const rows = await Promise.all(FILES.map((fileName) => loadFixtureRow(fileName)));
+        tbody.innerHTML = rows.join("");
+      }
+
+      void renderFixtures();
+    </script>
   </body>
 </html>

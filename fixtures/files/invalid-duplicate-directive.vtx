@@ -1,3 +1,7 @@
+# @fixture: invalid-duplicate-directive
+# @category: invalid-header
+# @expected: parse error
+# @primary_diagnostic: VTX-HDR-002
 !format vertex-ascii 1.0
 !index_base 0
 !index_base 1

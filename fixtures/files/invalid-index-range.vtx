@@ -1,3 +1,7 @@
+# @fixture: invalid-index-range
+# @category: invalid-geometry
+# @expected: validation error
+# @primary_diagnostic: VTX-GEO-001
 !format vertex-ascii 1.0
 !attribute vertex3
 !index_base 0

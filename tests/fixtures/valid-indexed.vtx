@@ -1,3 +1,7 @@
+# @fixture: valid-indexed
+# @category: valid
+# @expected: parse + render success
+# @primary_diagnostic: none
 !format vertex-ascii 1.0
 !attribute vertex3
 !attribute normal3

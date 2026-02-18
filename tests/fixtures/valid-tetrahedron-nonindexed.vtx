@@ -1,3 +1,7 @@
+# @fixture: valid-tetrahedron-nonindexed
+# @category: valid-geometry
+# @expected: parse + render success (non-indexed triangles with color4i)
+# @primary_diagnostic: none
 !format vertex-ascii 1.0
 !attribute vertex3
 !attribute color4i
