@@ -23,6 +23,7 @@ type CullingMode = 'none' | 'back' | 'front';
 type HandednessMode = 'right-handed' | 'left-handed';
 type WindingMode = 'CCW' | 'CW';
 type ShadingMode = 'unlit' | 'flat' | 'smooth';
+type ColorMode = 'solid' | 'per-vertex' | 'normals';
 
 type MeshViewportProps = {
   mesh: MeshData | null;
@@ -34,6 +35,8 @@ type MeshViewportProps = {
   handedness: HandednessMode;
   winding: WindingMode;
   shading: ShadingMode;
+  colorMode: ColorMode;
+  solidColor: string;
   rotationX: number;
   rotationY: number;
   cameraRadiusScale: number;
@@ -43,7 +46,7 @@ type MeshViewportProps = {
 type RenderData = {
   geometry: BufferGeometry;
   primitive: 'mesh' | 'points';
-  hasVertexColor: boolean;
+  useVertexColor: boolean;
   center: Vector3;
   radius: number;
 };
@@ -124,7 +127,8 @@ function buildRenderData(
   mesh: MeshData,
   handedness: HandednessMode,
   winding: WindingMode,
-  shading: ShadingMode
+  shading: ShadingMode,
+  colorMode: ColorMode
 ): RenderData | null {
   const positionOffset = getAttributeOffset(mesh, 'vertex3');
   if (positionOffset === -1 || mesh.vertexRows.length === 0) {
@@ -134,10 +138,16 @@ function buildRenderData(
   const normalOffset = getAttributeOffset(mesh, 'normal3');
   const colorDef = getColorOffset(mesh);
   const handednessScale = handedness === 'left-handed' ? -1 : 1;
+  const colorModeResolved: ColorMode =
+    colorMode === 'per-vertex' && colorDef
+      ? 'per-vertex'
+      : colorMode === 'normals' && normalOffset !== -1
+        ? 'normals'
+        : 'solid';
 
   const positions = new Float32Array(mesh.vertexRows.length * 3);
   const normals = normalOffset === -1 ? null : new Float32Array(mesh.vertexRows.length * 3);
-  const colors = colorDef ? new Float32Array(mesh.vertexRows.length * 3) : null;
+  const colors = colorModeResolved === 'solid' ? null : new Float32Array(mesh.vertexRows.length * 3);
 
   for (let i = 0; i < mesh.vertexRows.length; i += 1) {
     const row = mesh.vertexRows[i];
@@ -156,11 +166,22 @@ function buildRenderData(
       normals[i * 3 + 2] = nz / safeMagnitude;
     }
 
-    if (colors && colorDef) {
-      const scale = colorDef.kind === 'int' ? 255 : 1;
-      colors[i * 3] = row[colorDef.offset] / scale;
-      colors[i * 3 + 1] = row[colorDef.offset + 1] / scale;
-      colors[i * 3 + 2] = row[colorDef.offset + 2] / scale;
+    if (colors) {
+      if (colorModeResolved === 'per-vertex' && colorDef) {
+        const scale = colorDef.kind === 'int' ? 255 : 1;
+        colors[i * 3] = row[colorDef.offset] / scale;
+        colors[i * 3 + 1] = row[colorDef.offset + 1] / scale;
+        colors[i * 3 + 2] = row[colorDef.offset + 2] / scale;
+      } else if (colorModeResolved === 'normals' && normalOffset !== -1) {
+        const nx = row[normalOffset];
+        const ny = row[normalOffset + 1];
+        const nz = row[normalOffset + 2] * handednessScale;
+        const magnitude = Math.hypot(nx, ny, nz);
+        const safeMagnitude = magnitude > 0 ? magnitude : 1;
+        colors[i * 3] = nx / safeMagnitude * 0.5 + 0.5;
+        colors[i * 3 + 1] = ny / safeMagnitude * 0.5 + 0.5;
+        colors[i * 3 + 2] = nz / safeMagnitude * 0.5 + 0.5;
+      }
     }
   }
 
@@ -177,7 +198,7 @@ function buildRenderData(
     return {
       geometry,
       primitive: 'points',
-      hasVertexColor: Boolean(colors),
+      useVertexColor: Boolean(colors),
       center: fallbackSphere ? fallbackSphere.center.clone() : new Vector3(0, 0, 0),
       radius: Math.max(fallbackSphere?.radius ?? 1, 0.001)
     };
@@ -214,7 +235,7 @@ function buildRenderData(
   return {
     geometry,
     primitive: 'mesh',
-    hasVertexColor: Boolean(colors),
+    useVertexColor: Boolean(colors),
     center,
     radius
   };
@@ -598,6 +619,7 @@ function MeshScene({
   renderData,
   culling,
   shading,
+  solidColor,
   rotationX,
   rotationY,
   cameraRadiusScale,
@@ -606,6 +628,7 @@ function MeshScene({
   renderData: RenderData;
   culling: CullingMode;
   shading: ShadingMode;
+  solidColor: string;
   rotationX: number;
   rotationY: number;
   cameraRadiusScale: number;
@@ -621,6 +644,8 @@ function MeshScene({
     VIEWPORT_STYLE.grids.centerLineOffsetMin,
     axisExtent * VIEWPORT_STYLE.grids.centerLineOffsetScale
   );
+  const materialColor = renderData.useVertexColor ? VIEWPORT_STYLE.mesh.vertexColorFallback : solidColor;
+  const materialModeKey = renderData.useVertexColor ? 'vertex' : `solid-${solidColor}`;
 
   return (
     <>
@@ -683,25 +708,33 @@ function MeshScene({
       {renderData.primitive === 'points' ? (
         <points geometry={renderData.geometry}>
           <pointsMaterial
+            key={`points-${materialModeKey}`}
             size={VIEWPORT_STYLE.mesh.pointsSize}
-            color={renderData.hasVertexColor ? VIEWPORT_STYLE.mesh.vertexColorFallback : VIEWPORT_STYLE.mesh.pointsColor}
-            vertexColors={renderData.hasVertexColor}
+            color={materialColor}
+            vertexColors={renderData.useVertexColor}
+            toneMapped={false}
           />
         </points>
       ) : (
         <mesh geometry={renderData.geometry}>
           {shading === 'unlit' ? (
             <meshBasicMaterial
-              color={renderData.hasVertexColor ? VIEWPORT_STYLE.mesh.vertexColorFallback : VIEWPORT_STYLE.mesh.unlitColor}
+              key={`basic-${materialModeKey}`}
+              color={materialColor}
               side={side}
-              vertexColors={renderData.hasVertexColor}
+              vertexColors={renderData.useVertexColor}
+              toneMapped={false}
             />
           ) : (
             <meshStandardMaterial
-              color={renderData.hasVertexColor ? VIEWPORT_STYLE.mesh.vertexColorFallback : VIEWPORT_STYLE.mesh.litColor}
+              key={`std-${shading}-${materialModeKey}`}
+              color={materialColor}
               flatShading={shading === 'flat'}
               side={side}
-              vertexColors={renderData.hasVertexColor}
+              vertexColors={renderData.useVertexColor}
+              metalness={0}
+              roughness={1}
+              toneMapped={false}
             />
           )}
         </mesh>
@@ -724,6 +757,8 @@ export function MeshViewport({
   handedness,
   winding,
   shading,
+  colorMode,
+  solidColor,
   rotationX,
   rotationY,
   cameraRadiusScale,
@@ -733,8 +768,8 @@ export function MeshViewport({
     if (!mesh) {
       return null;
     }
-    return buildRenderData(mesh, handedness, winding, shading);
-  }, [mesh, handedness, shading, winding]);
+    return buildRenderData(mesh, handedness, winding, shading, colorMode);
+  }, [mesh, handedness, shading, winding, colorMode]);
 
   useEffect(() => {
     return () => {
@@ -758,6 +793,7 @@ export function MeshViewport({
       data-handedness={handedness}
       data-winding={winding}
       data-shading={shading}
+      data-color-mode={colorMode}
       className="rounded-lg border border-border bg-muted p-3"
       style={{ width: `${width}px`, height: `${height}px` }}
     >
@@ -776,6 +812,7 @@ export function MeshViewport({
             renderData={renderData as RenderData}
             culling={culling}
             shading={shading}
+            solidColor={solidColor}
             rotationX={rotationX}
             rotationY={rotationY}
             cameraRadiusScale={cameraRadiusScale}

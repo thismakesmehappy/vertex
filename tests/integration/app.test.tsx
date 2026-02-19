@@ -9,6 +9,25 @@ const VALID_FILE_CONTENT = `!format vertex-ascii 1.0
 !end_header
 0 0 0`;
 
+const NORMALS_FILE_CONTENT = `!format vertex-ascii 1.0
+!attribute vertex3
+!attribute normal3
+!primitive triangles
+!end_header
+-0.8 -0.8 0 1 0 0
+0.8 -0.8 0 0 1 0
+0 0.8 0 0 0 1`;
+
+const COLOR_AND_NORMALS_FILE_CONTENT = `!format vertex-ascii 1.0
+!attribute vertex3
+!attribute normal3
+!attribute color3f
+!primitive triangles
+!end_header
+-0.8 -0.8 0 1 0 0 1 0 0
+0.8 -0.8 0 0 1 0 0 1 0
+0 0.8 0 0 0 1 0 0 1`;
+
 describe('App integration scaffold', () => {
   it('keeps UI settings across reload', async () => {
     const user = userEvent.setup();
@@ -100,5 +119,47 @@ describe('App integration scaffold', () => {
 
     expect(screen.getByRole('combobox', { name: 'Export Format' })).toHaveTextContent('gltf');
     expect(screen.getByRole('combobox', { name: 'Topology' })).toHaveTextContent('non-indexed');
+  });
+
+  it('defaults color mode to normals when normals exist and colors do not', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const fileInput = screen.getByLabelText('Mesh File');
+    const file = new File([NORMALS_FILE_CONTENT], 'normals.vtx', { type: 'text/plain' });
+    await user.upload(fileInput, file);
+
+    expect(screen.getByRole('combobox', { name: 'Color Mode' })).toHaveTextContent('normals-as-color');
+  });
+
+  it('defaults color mode to per-vertex when both colors and normals exist', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const fileInput = screen.getByLabelText('Mesh File');
+    const file = new File([COLOR_AND_NORMALS_FILE_CONTENT], 'colors-and-normals.vtx', { type: 'text/plain' });
+    await user.upload(fileInput, file);
+
+    expect(screen.getByRole('combobox', { name: 'Color Mode' })).toHaveTextContent('per-vertex');
+  });
+
+  it('enables solid color controls only in solid mode', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const fileInput = screen.getByLabelText('Mesh File');
+    const file = new File([COLOR_AND_NORMALS_FILE_CONTENT], 'colors-and-normals.vtx', { type: 'text/plain' });
+    await user.upload(fileInput, file);
+
+    const solidColorPreset = screen.getByRole('combobox', { name: 'Solid Color' });
+    const solidColorPicker = screen.getByLabelText('Solid Color Picker');
+    expect(solidColorPreset).toBeDisabled();
+    expect(solidColorPicker).toBeDisabled();
+
+    await user.click(screen.getByRole('combobox', { name: 'Color Mode' }));
+    await user.click(screen.getByRole('option', { name: 'solid' }));
+
+    expect(screen.getByRole('combobox', { name: 'Solid Color' })).toBeEnabled();
+    expect(screen.getByLabelText('Solid Color Picker')).toBeEnabled();
   });
 });

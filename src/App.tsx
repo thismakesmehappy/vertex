@@ -20,6 +20,7 @@ type CullingMode = 'none' | 'back' | 'front';
 type HandednessMode = 'right-handed' | 'left-handed';
 type WindingMode = 'CCW' | 'CW';
 type ShadingMode = 'unlit' | 'flat' | 'smooth';
+type ColorMode = 'solid' | 'per-vertex' | 'normals';
 type ExportFormat = 'vtx' | 'obj' | 'gltf';
 type ParseMode = 'manual' | 'auto';
 type WritableHandle = {
@@ -31,6 +32,42 @@ type LiveFileHandle = {
   name: string;
   createWritable?: () => Promise<WritableHandle>;
 };
+
+const COLOR_ATTRIBUTE_NAMES = new Set(['color3f', 'color4f', 'color3i', 'color4i']);
+
+const SOLID_COLOR_PRESETS = [
+  { id: 'slate', label: 'slate', color: '#9ca3af' },
+  { id: 'blue', label: 'blue', color: '#60a5fa' },
+  { id: 'green', label: 'green', color: '#4ade80' },
+  { id: 'amber', label: 'amber', color: '#fbbf24' },
+  { id: 'rose', label: 'rose', color: '#fb7185' }
+] as const;
+
+type SolidColorPresetId = (typeof SOLID_COLOR_PRESETS)[number]['id'] | 'custom';
+
+function meshSupportsVertexColor(parsed: ParseResult | null): boolean {
+  return Boolean(parsed?.mesh.attributes.some((attribute) => COLOR_ATTRIBUTE_NAMES.has(attribute.name)));
+}
+
+function meshSupportsNormals(parsed: ParseResult | null): boolean {
+  return Boolean(parsed?.mesh.attributes.some((attribute) => attribute.name === 'normal3'));
+}
+
+function getPreferredColorMode(hasVertexColor: boolean, hasNormals: boolean): ColorMode {
+  if (hasVertexColor) {
+    return 'per-vertex';
+  }
+  if (hasNormals) {
+    return 'normals';
+  }
+  return 'solid';
+}
+
+function findSolidColorPreset(color: string): SolidColorPresetId {
+  const normalized = color.toLowerCase();
+  const match = SOLID_COLOR_PRESETS.find((preset) => preset.color.toLowerCase() === normalized);
+  return match ? match.id : 'custom';
+}
 
 export function App(): JSX.Element {
   const ROTATION_Y_MIN = -180;
@@ -54,6 +91,9 @@ export function App(): JSX.Element {
   const [handedness, setHandedness] = useState<HandednessMode>('right-handed');
   const [winding, setWinding] = useState<WindingMode>('CCW');
   const [shading, setShading] = useState<ShadingMode>('flat');
+  const [colorMode, setColorMode] = useState<ColorMode>('solid');
+  const [solidColor, setSolidColor] = useState<string>(SOLID_COLOR_PRESETS[0].color);
+  const [solidColorPreset, setSolidColorPreset] = useState<SolidColorPresetId>(SOLID_COLOR_PRESETS[0].id);
   const [rotationX, setRotationX] = useState<number>(0);
   const [rotationY, setRotationY] = useState<number>(0);
   const [cameraRadiusScale, setCameraRadiusScale] = useState<number>(1);
@@ -104,15 +144,43 @@ export function App(): JSX.Element {
   const unsavedSummary = unsavedTargets.length > 0 ? unsavedTargets.join(', ') : 'none';
 
   const diagnostics = result?.diagnostics ?? [];
+  const hasVertexColor = useMemo(() => meshSupportsVertexColor(result), [result]);
+  const hasNormals = useMemo(() => meshSupportsNormals(result), [result]);
   const errorCount = useMemo(() => diagnostics.filter((item) => item.severity === 'error').length, [diagnostics]);
   const warningCount = diagnostics.length - errorCount;
   const statusIsError = statusNote.toLowerCase().includes('failed') || errorCount > 0;
 
+  useEffect(() => {
+    const preferredMode = getPreferredColorMode(hasVertexColor, hasNormals);
+    if (colorMode === 'per-vertex' && !hasVertexColor) {
+      setColorMode(preferredMode);
+      return;
+    }
+    if (colorMode === 'normals' && !hasNormals) {
+      setColorMode(preferredMode);
+    }
+  }, [colorMode, hasNormals, hasVertexColor]);
+
   const applyParse = useCallback((source: string, action: 'load' | 'reload' | 'parse'): void => {
     const parsed = parseMesh(source);
+    const parsedHasVertexColor = meshSupportsVertexColor(parsed);
+    const parsedHasNormals = meshSupportsNormals(parsed);
+    const preferredColorMode = getPreferredColorMode(parsedHasVertexColor, parsedHasNormals);
     setLastParsedSource(source);
     setResult(parsed);
     setMeshVisible(true);
+    setColorMode((current) => {
+      if (action === 'load' || action === 'reload') {
+        return preferredColorMode;
+      }
+      if (current === 'per-vertex' && !parsedHasVertexColor) {
+        return preferredColorMode;
+      }
+      if (current === 'normals' && !parsedHasNormals) {
+        return preferredColorMode;
+      }
+      return current;
+    });
 
     if (parsed.diagnostics.some((item) => item.severity === 'error')) {
       if (action === 'load') {
@@ -451,6 +519,9 @@ export function App(): JSX.Element {
     setHandedness('right-handed');
     setWinding('CCW');
     setShading('flat');
+    setColorMode(getPreferredColorMode(hasVertexColor, hasNormals));
+    setSolidColor(SOLID_COLOR_PRESETS[0].color);
+    setSolidColorPreset(SOLID_COLOR_PRESETS[0].id);
     setRotationX(0);
     setRotationY(0);
     setCameraRadiusScale(1);
@@ -485,6 +556,25 @@ export function App(): JSX.Element {
     setCameraRadiusScale(parsed);
     setCameraRadiusInput(String(parsed));
     setCameraRadiusError(null);
+  }
+
+  function handleSolidColorPresetChange(value: string): void {
+    const presetId = value as SolidColorPresetId;
+    setSolidColorPreset(presetId);
+    if (presetId === 'custom') {
+      return;
+    }
+    const preset = SOLID_COLOR_PRESETS.find((item) => item.id === presetId);
+    if (!preset) {
+      return;
+    }
+    setSolidColor(preset.color);
+  }
+
+  function handleSolidColorChange(value: string): void {
+    const normalized = value.toLowerCase();
+    setSolidColor(normalized);
+    setSolidColorPreset(findSolidColorPreset(normalized));
   }
 
   return (
@@ -663,6 +753,53 @@ export function App(): JSX.Element {
                   <SelectItem value="smooth">smooth</SelectItem>
                 </SelectContent>
               </Select>
+            </div>
+
+            <div>
+              <Label htmlFor="color-mode-select">Color Mode</Label>
+              <Select value={colorMode} onValueChange={(value) => setColorMode(value as ColorMode)}>
+                <SelectTrigger id="color-mode-select">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="per-vertex" disabled={!hasVertexColor}>
+                    per-vertex
+                  </SelectItem>
+                  <SelectItem value="normals" disabled={!hasNormals}>
+                    normals-as-color
+                  </SelectItem>
+                  <SelectItem value="solid">solid</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div>
+              <Label htmlFor="solid-color-preset">Solid Color</Label>
+              <div className="mt-1 flex items-center gap-2">
+                <Select value={solidColorPreset} onValueChange={handleSolidColorPresetChange} disabled={colorMode !== 'solid'}>
+                  <SelectTrigger id="solid-color-preset" className="w-[150px]">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {SOLID_COLOR_PRESETS.map((preset) => (
+                      <SelectItem key={preset.id} value={preset.id}>
+                        {preset.label}
+                      </SelectItem>
+                    ))}
+                    <SelectItem value="custom">custom</SelectItem>
+                  </SelectContent>
+                </Select>
+                <Input
+                  id="solid-color"
+                  type="color"
+                  aria-label="Solid Color Picker"
+                  value={solidColor}
+                  onChange={(event) => handleSolidColorChange(event.target.value)}
+                  disabled={colorMode !== 'solid'}
+                  className="h-10 w-14 p-1"
+                />
+              </div>
+              {colorMode !== 'solid' ? <p className="mt-1 text-xs text-muted-foreground">Available only in solid mode.</p> : null}
             </div>
 
             <div>
@@ -853,6 +990,8 @@ export function App(): JSX.Element {
           handedness={handedness}
           winding={winding}
           shading={shading}
+          colorMode={colorMode}
+          solidColor={solidColor}
           rotationX={rotationX}
           rotationY={rotationY}
           cameraRadiusScale={cameraRadiusScale}
