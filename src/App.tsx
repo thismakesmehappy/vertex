@@ -1,4 +1,4 @@
-import { type ChangeEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, AlertDescription, AlertTitle } from './components/ui/alert';
 import { Badge } from './components/ui/badge';
 import { Button } from './components/ui/button';
@@ -69,6 +69,38 @@ function findSolidColorPreset(color: string): SolidColorPresetId {
   return match ? match.id : 'custom';
 }
 
+function parseViewportRatio(value: string): { width: number; height: number } | null {
+  const match = /^\s*(\d+)\s*:\s*(\d+)\s*$/.exec(value);
+  if (!match) {
+    return null;
+  }
+
+  const width = Number(match[1]);
+  const height = Number(match[2]);
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) {
+    return null;
+  }
+  return { width, height };
+}
+
+function gcd(a: number, b: number): number {
+  let x = Math.abs(Math.trunc(a));
+  let y = Math.abs(Math.trunc(b));
+  while (y !== 0) {
+    const next = x % y;
+    x = y;
+    y = next;
+  }
+  return x || 1;
+}
+
+function formatViewportRatio(width: number, height: number): string {
+  const divisor = gcd(width, height);
+  const ratioWidth = Math.max(1, Math.round(width / divisor));
+  const ratioHeight = Math.max(1, Math.round(height / divisor));
+  return `${ratioWidth}:${ratioHeight}`;
+}
+
 export function App(): JSX.Element {
   const ROTATION_Y_MIN = -180;
   const ROTATION_Y_MAX = 180;
@@ -106,6 +138,13 @@ export function App(): JSX.Element {
   const [cameraRadiusError, setCameraRadiusError] = useState<string | null>(null);
   const [width, setWidth] = useState<number>(560);
   const [height, setHeight] = useState<number>(560);
+  const [widthInput, setWidthInput] = useState<string>('560');
+  const [heightInput, setHeightInput] = useState<string>('560');
+  const [viewportRatioLocked, setViewportRatioLocked] = useState<boolean>(false);
+  const [viewportSizeError, setViewportSizeError] = useState<string | null>(null);
+  const [viewportRatioInput, setViewportRatioInput] = useState<string>('1:1');
+  const [viewportRatioError, setViewportRatioError] = useState<string | null>(null);
+  const [viewportColumnWidth, setViewportColumnWidth] = useState<number>(0);
   const [fitRequestKey, setFitRequestKey] = useState<number>(0);
   const [exportFormat, setExportFormat] = useState<ExportFormat>('obj');
   const [exportIndexMode, setExportIndexMode] = useState<GltfIndexMode>('indexed');
@@ -155,6 +194,19 @@ export function App(): JSX.Element {
   const errorCount = useMemo(() => diagnostics.filter((item) => item.severity === 'error').length, [diagnostics]);
   const warningCount = diagnostics.length - errorCount;
   const statusIsError = statusNote.toLowerCase().includes('failed') || errorCount > 0;
+  const viewportColumnRef = useRef<HTMLDivElement | null>(null);
+
+  const renderedViewportWidth = useMemo(() => {
+    const available = viewportColumnWidth > 0 ? viewportColumnWidth : width;
+    return Math.max(1, Math.min(width, Math.floor(available)));
+  }, [viewportColumnWidth, width]);
+
+  const renderedViewportHeight = useMemo(() => {
+    const scale = width > 0 ? renderedViewportWidth / width : 1;
+    return Math.max(1, Math.round(height * scale));
+  }, [height, renderedViewportWidth, width]);
+
+  const viewportIsClamped = renderedViewportWidth < width;
 
   useEffect(() => {
     const preferredMode = getPreferredColorMode(hasVertexColor, hasNormals);
@@ -172,6 +224,32 @@ export function App(): JSX.Element {
       setDebugShowFaceIndices(false);
     }
   }, [debugShowFaceIndices, hasIndexedFaces]);
+
+  useEffect(() => {
+    const node = viewportColumnRef.current;
+    if (!node) {
+      return;
+    }
+
+    const measure = () => setViewportColumnWidth(Math.max(0, Math.floor(node.clientWidth)));
+    measure();
+
+    if (typeof ResizeObserver === 'undefined') {
+      return;
+    }
+
+    const observer = new ResizeObserver(() => measure());
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (viewportRatioLocked) {
+      return;
+    }
+    setViewportRatioInput(formatViewportRatio(width, height));
+    setViewportRatioError(null);
+  }, [height, viewportRatioLocked, width]);
 
   const applyParse = useCallback((source: string, action: 'load' | 'reload' | 'parse'): void => {
     const parsed = parseMesh(source);
@@ -575,6 +653,115 @@ export function App(): JSX.Element {
     setCameraRadiusError(null);
   }
 
+  function parsePositiveInteger(value: string): number | null {
+    if (!/^\d+$/.test(value.trim())) {
+      return null;
+    }
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed) || !Number.isInteger(parsed) || parsed <= 0) {
+      return null;
+    }
+    return parsed;
+  }
+
+  function syncLockedViewportByWidth(nextWidth: number): void {
+    const ratio = parseViewportRatio(viewportRatioInput);
+    if (!ratio) {
+      setViewportRatioError('Ratio must use W:H (for example, 16:9).');
+      return;
+    }
+    const nextHeight = Math.max(1, Math.round((nextWidth * ratio.height) / ratio.width));
+    setHeight(nextHeight);
+    setHeightInput(String(nextHeight));
+    setViewportRatioError(null);
+  }
+
+  function syncLockedViewportByHeight(nextHeight: number): void {
+    const ratio = parseViewportRatio(viewportRatioInput);
+    if (!ratio) {
+      setViewportRatioError('Ratio must use W:H (for example, 16:9).');
+      return;
+    }
+    const nextWidth = Math.max(1, Math.round((nextHeight * ratio.width) / ratio.height));
+    setWidth(nextWidth);
+    setWidthInput(String(nextWidth));
+    setViewportRatioError(null);
+  }
+
+  function handleViewportWidthChange(value: string): void {
+    setWidthInput(value);
+    const nextWidth = parsePositiveInteger(value);
+    if (nextWidth === null) {
+      if (value.trim().length > 0) {
+        setViewportSizeError('Canvas width must be a positive integer.');
+      } else {
+        setViewportSizeError(null);
+      }
+      return;
+    }
+    setWidth(nextWidth);
+    setViewportSizeError(null);
+    if (viewportRatioLocked) {
+      syncLockedViewportByWidth(nextWidth);
+    }
+  }
+
+  function handleViewportHeightChange(value: string): void {
+    setHeightInput(value);
+    const nextHeight = parsePositiveInteger(value);
+    if (nextHeight === null) {
+      if (value.trim().length > 0) {
+        setViewportSizeError('Canvas height must be a positive integer.');
+      } else {
+        setViewportSizeError(null);
+      }
+      return;
+    }
+    setHeight(nextHeight);
+    setViewportSizeError(null);
+    if (viewportRatioLocked) {
+      syncLockedViewportByHeight(nextHeight);
+    }
+  }
+
+  function handleViewportRatioChange(value: string): void {
+    setViewportRatioInput(value);
+    const ratio = parseViewportRatio(value);
+    if (!ratio) {
+      setViewportRatioError(viewportRatioLocked ? 'Ratio must use W:H (for example, 16:9).' : null);
+      return;
+    }
+    setViewportRatioError(null);
+    if (viewportRatioLocked) {
+      const nextHeight = Math.max(1, Math.round((width * ratio.height) / ratio.width));
+      setHeight(nextHeight);
+      setHeightInput(String(nextHeight));
+    }
+  }
+
+  function handleViewportRatioLockToggle(): void {
+    const nextLocked = !viewportRatioLocked;
+    setViewportRatioLocked(nextLocked);
+
+    if (!nextLocked) {
+      setViewportRatioError(null);
+      return;
+    }
+
+    const ratio = parseViewportRatio(viewportRatioInput);
+    if (!ratio) {
+      const fallbackRatio = formatViewportRatio(width, height);
+      setViewportRatioInput(fallbackRatio);
+      setViewportRatioError(null);
+      return;
+    }
+
+    const nextHeight = Math.max(1, Math.round((width * ratio.height) / ratio.width));
+    setHeight(nextHeight);
+    setHeightInput(String(nextHeight));
+    setViewportRatioError(null);
+  }
+
   function handleSolidColorPresetChange(value: string): void {
     const presetId = value as SolidColorPresetId;
     setSolidColorPreset(presetId);
@@ -595,8 +782,8 @@ export function App(): JSX.Element {
   }
 
   return (
-    <main className="mx-auto grid min-h-screen w-full max-w-7xl gap-6 px-6 py-6 lg:grid-cols-[420px_1fr]">
-      <Card>
+    <main className="mx-auto grid min-h-screen w-full max-w-7xl gap-6 px-4 py-6 lg:grid-cols-12 lg:px-6">
+      <Card className="lg:col-span-5">
         <CardHeader>
           <CardTitle>Vertex</CardTitle>
           <CardDescription>File-first mesh loader with parser diagnostics and export scaffolding.</CardDescription>
@@ -912,24 +1099,54 @@ export function App(): JSX.Element {
             </div>
 
             <div>
-              <Label htmlFor="viewport-width">Viewport</Label>
+              <Label htmlFor="viewport-width">Canvas size (requested)</Label>
               <div className="flex items-center gap-2">
                 <Input
                   id="viewport-width"
                   type="number"
                   className="w-24"
-                  value={width}
-                  onChange={(e) => setWidth(Math.max(100, Number(e.target.value) || 100))}
+                  value={widthInput}
+                  onChange={(e) => handleViewportWidthChange(e.target.value)}
+                  onBlur={() => setWidthInput(String(width))}
                 />
                 <span>x</span>
                 <Input
                   id="viewport-height"
                   type="number"
                   className="w-24"
-                  value={height}
-                  onChange={(e) => setHeight(Math.max(100, Number(e.target.value) || 100))}
+                  value={heightInput}
+                  onChange={(e) => handleViewportHeightChange(e.target.value)}
+                  onBlur={() => setHeightInput(String(height))}
                 />
               </div>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={viewportRatioLocked ? 'default' : 'outline'}
+                  aria-label="Ratio lock"
+                  aria-pressed={viewportRatioLocked}
+                  onClick={handleViewportRatioLockToggle}
+                >
+                  Ratio lock {viewportRatioLocked ? 'on' : 'off'}
+                </Button>
+                <Label htmlFor="viewport-ratio" className="text-xs">
+                  Ratio (W:H)
+                </Label>
+                <Input
+                  id="viewport-ratio"
+                  type="text"
+                  className={`h-8 w-24 ${viewportRatioError ? 'border-red-500 focus-visible:ring-red-500' : ''}`}
+                  value={viewportRatioInput}
+                  onChange={(event) => handleViewportRatioChange(event.target.value)}
+                />
+              </div>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Rendered: {renderedViewportWidth} x {renderedViewportHeight}
+                {viewportIsClamped ? ' (clamped to column width)' : ''}
+              </p>
+              {viewportSizeError ? <p className="mt-1 text-xs text-red-600">{viewportSizeError}</p> : null}
+              {viewportRatioError ? <p className="mt-1 text-xs text-red-600">{viewportRatioError}</p> : null}
             </div>
 
             <div className="col-span-2">
@@ -1048,12 +1265,12 @@ export function App(): JSX.Element {
         </CardContent>
       </Card>
 
-      <section className="space-y-4">
+      <section className="min-w-0 space-y-4 lg:col-span-7" ref={viewportColumnRef}>
         <MeshViewport
           mesh={meshVisible ? result?.mesh ?? null : null}
           diagnostics={diagnostics}
-          width={width}
-          height={height}
+          width={renderedViewportWidth}
+          height={renderedViewportHeight}
           projection={projection}
           culling={culling}
           handedness={handedness}

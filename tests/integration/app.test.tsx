@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { vi } from 'vitest';
 import { App } from '../../src/App';
@@ -165,6 +165,34 @@ describe('App integration scaffold', () => {
     expect(viewport).toHaveAttribute('data-debug-face-indices', 'off');
     expect(viewport).toHaveAttribute('data-debug-orphans', 'off');
     expect(viewport).toHaveAttribute('data-debug-degenerates', 'off');
+  });
+
+  it('supports optional ratio lock and updates paired dimension only when enabled', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const fileInput = screen.getByLabelText('Mesh File');
+    const file = new File([VALID_FILE_CONTENT], 'mesh.vtx', { type: 'text/plain' });
+    await user.upload(fileInput, file);
+
+    const widthInput = screen.getByRole('spinbutton', { name: 'Canvas size (requested)' });
+    const heightInput = document.getElementById('viewport-height') as HTMLInputElement;
+    const ratioInput = screen.getByLabelText('Ratio (W:H)');
+    const ratioLockButton = screen.getByRole('button', { name: 'Ratio lock' });
+
+    expect(ratioLockButton).toHaveTextContent('Ratio lock off');
+    fireEvent.change(widthInput, { target: { value: '640' } });
+    expect(heightInput.value).toBe('560');
+
+    await user.click(ratioLockButton);
+    expect(ratioLockButton).toHaveTextContent('Ratio lock on');
+    await user.clear(ratioInput);
+    await user.type(ratioInput, '16:9');
+    fireEvent.change(widthInput, { target: { value: '640' } });
+
+    expect((widthInput as HTMLInputElement).value).toBe('640');
+    expect(heightInput.value).toBe('360');
+    expect(screen.getByText(/Rendered:/)).toBeInTheDocument();
   });
 
   it('defaults color mode to normals when normals exist and colors do not', async () => {
