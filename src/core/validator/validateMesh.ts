@@ -50,14 +50,26 @@ export function validateMesh(
         addDiagnostic(diagnostics, 1, 'GEO_ORPHAN_VERTEX', 'warning', `Orphan vertex at index ${i}`);
       }
     }
-  } else if (mesh.primitive === 'triangles' && mesh.vertexRows.length % 3 !== 0) {
-    addDiagnostic(
-      diagnostics,
-      1,
-      'GEO_PRIMITIVE_MISMATCH',
-      'error',
-      `Non-indexed triangles require row count divisible by 3, got ${mesh.vertexRows.length}`
-    );
+  } else {
+    if (mesh.primitive === 'triangles' && mesh.vertexRows.length % 3 !== 0) {
+      addDiagnostic(
+        diagnostics,
+        1,
+        'GEO_PRIMITIVE_MISMATCH',
+        'error',
+        `Non-indexed triangles require row count divisible by 3, got ${mesh.vertexRows.length}`
+      );
+    }
+
+    if ((mesh.primitive === 'triangle_strip' || mesh.primitive === 'triangle_fan') && mesh.vertexRows.length < 3) {
+      addDiagnostic(
+        diagnostics,
+        1,
+        'GEO_PRIMITIVE_MISMATCH',
+        'error',
+        `Non-indexed ${mesh.primitive} requires at least 3 vertices, got ${mesh.vertexRows.length}`
+      );
+    }
   }
 
   if (faceCountHint !== null && faceCountHint !== mesh.indices.length) {

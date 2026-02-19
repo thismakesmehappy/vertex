@@ -78,10 +78,33 @@ export function parseMesh(text: string): ParseResult {
   const directivesSeen = new Set<string>();
   let indexBase: 0 | 1 = 0;
   let primitive: PrimitiveMode = 'triangles';
+  let primitiveDeclared = false;
+  let primitiveDirectiveLine = 1;
   let facesTriangles = false;
   let vertexCountHint: number | null = null;
   let faceCountHint: number | null = null;
   let headerEnd = -1;
+
+  let firstNonCommentLine = -1;
+  for (let i = 0; i < lines.length; i += 1) {
+    if (lines[i].trim().length > 0) {
+      firstNonCommentLine = i + 1;
+      break;
+    }
+  }
+
+  if (firstNonCommentLine !== -1) {
+    const first = lines[firstNonCommentLine - 1].trim();
+    if (!first.startsWith('!format')) {
+      addDiagnostic(
+        diagnostics,
+        firstNonCommentLine,
+        'HDR_INVALID_VALUE',
+        'error',
+        'Expected !format vertex-ascii 1.0 as first non-comment line'
+      );
+    }
+  }
 
   for (let i = 0; i < lines.length; i += 1) {
     const lineNumber = i + 1;
@@ -140,6 +163,8 @@ export function parseMesh(text: string): ParseResult {
         break;
       }
       case '!primitive': {
+        primitiveDeclared = true;
+        primitiveDirectiveLine = lineNumber;
         const raw = tokens[1] as PrimitiveMode | undefined;
         if (!raw || !['triangles', 'triangle_strip', 'triangle_fan', 'points'].includes(raw)) {
           addDiagnostic(diagnostics, lineNumber, 'HDR_INVALID_VALUE', 'error', 'Invalid !primitive value');
@@ -183,6 +208,16 @@ export function parseMesh(text: string): ParseResult {
         }
         break;
       }
+      case '!indices': {
+        addDiagnostic(
+          diagnostics,
+          lineNumber,
+          'HDR_INVALID_VALUE',
+          'error',
+          '!indices is only valid as a section marker after vertex rows'
+        );
+        break;
+      }
       default:
         break;
     }
@@ -204,6 +239,7 @@ export function parseMesh(text: string): ParseResult {
   const vertexRows: number[][] = [];
   const indices: number[][] = [];
   let hasIndices = false;
+  let indicesDirectiveLine = headerEnd + 1;
 
   let i = headerEnd + 1;
   for (; i < lines.length; i += 1) {
@@ -212,6 +248,7 @@ export function parseMesh(text: string): ParseResult {
 
     if (trimmed === '!indices') {
       hasIndices = true;
+      indicesDirectiveLine = lineNumber;
       i += 1;
       break;
     }
@@ -264,7 +301,30 @@ export function parseMesh(text: string): ParseResult {
     }
   }
 
-  for (; i < lines.length; i += 1) {
+  if (!hasIndices) {
+    for (; i < lines.length; i += 1) {
+      const trimmed = lines[i].trim();
+      if (trimmed.length === 0) {
+        continue;
+      }
+      if (trimmed === '!indices') {
+        hasIndices = true;
+        indicesDirectiveLine = i + 1;
+        i += 1;
+      } else {
+        addDiagnostic(
+          diagnostics,
+          i + 1,
+          'HDR_INVALID_VALUE',
+          'error',
+          'Unexpected data after vertex section; expected !indices section marker'
+        );
+      }
+      break;
+    }
+  }
+
+  for (; hasIndices && i < lines.length; i += 1) {
     const lineNumber = i + 1;
     const trimmed = lines[i].trim();
 
@@ -294,12 +354,12 @@ export function parseMesh(text: string): ParseResult {
     }
   }
 
-  if (hasIndices && primitive !== 'triangles') {
-    addDiagnostic(diagnostics, headerEnd + 1, 'HDR_INVALID_VALUE', 'error', '!primitive is not allowed when !indices section exists');
+  if (hasIndices && primitiveDeclared) {
+    addDiagnostic(diagnostics, primitiveDirectiveLine, 'HDR_INVALID_VALUE', 'error', '!primitive is not allowed when !indices section exists');
   }
 
   if (hasIndices && !facesTriangles) {
-    addDiagnostic(diagnostics, headerEnd + 1, 'HDR_MISSING_REQUIRED', 'error', '!faces triangles is required when !indices exists');
+    addDiagnostic(diagnostics, indicesDirectiveLine, 'HDR_MISSING_REQUIRED', 'error', '!faces triangles is required when !indices exists');
   }
 
   const mesh: MeshData = {
