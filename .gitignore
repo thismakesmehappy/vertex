@@ -1,6 +1,8 @@
 /tmp
 /out-tsc
 
+/_test_files
+
 /node_modules
 /dist
 npm-debug.log*
