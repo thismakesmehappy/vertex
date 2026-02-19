@@ -9,6 +9,16 @@ const VALID_FILE_CONTENT = `!format vertex-ascii 1.0
 !end_header
 0 0 0`;
 
+const VALID_INDEXED_FILE_CONTENT = `!format vertex-ascii 1.0
+!attribute vertex3
+!faces triangles
+!end_header
+0 0 0
+0.8 0 0
+0 0.8 0
+!indices
+0 1 2`;
+
 const NORMALS_FILE_CONTENT = `!format vertex-ascii 1.0
 !attribute vertex3
 !attribute normal3
@@ -121,6 +131,42 @@ describe('App integration scaffold', () => {
     expect(screen.getByRole('combobox', { name: 'Topology' })).toHaveTextContent('non-indexed');
   });
 
+  it('applies debug toggles to viewport and resets them', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const fileInput = screen.getByLabelText('Mesh File');
+    const file = new File([VALID_INDEXED_FILE_CONTENT], 'mesh.vtx', { type: 'text/plain' });
+    await user.upload(fileInput, file);
+
+    const viewport = screen.getByTestId('mesh-viewport');
+    expect(viewport).toHaveAttribute('data-debug-wireframe', 'off');
+    expect(viewport).toHaveAttribute('data-debug-vertex-indices', 'off');
+    expect(viewport).toHaveAttribute('data-debug-face-indices', 'off');
+    expect(viewport).toHaveAttribute('data-debug-orphans', 'off');
+    expect(viewport).toHaveAttribute('data-debug-degenerates', 'off');
+
+    await user.click(screen.getByRole('button', { name: 'Wireframe overlay' }));
+    await user.click(screen.getByRole('button', { name: 'Show vertex indices' }));
+    await user.click(screen.getByRole('button', { name: 'Show face indices' }));
+    await user.click(screen.getByRole('button', { name: 'Highlight orphan vertices' }));
+    await user.click(screen.getByRole('button', { name: 'Highlight degenerate faces' }));
+
+    expect(viewport).toHaveAttribute('data-debug-wireframe', 'on');
+    expect(viewport).toHaveAttribute('data-debug-vertex-indices', 'on');
+    expect(viewport).toHaveAttribute('data-debug-face-indices', 'on');
+    expect(viewport).toHaveAttribute('data-debug-orphans', 'on');
+    expect(viewport).toHaveAttribute('data-debug-degenerates', 'on');
+
+    await user.click(screen.getByRole('button', { name: 'Reset render settings' }));
+
+    expect(viewport).toHaveAttribute('data-debug-wireframe', 'off');
+    expect(viewport).toHaveAttribute('data-debug-vertex-indices', 'off');
+    expect(viewport).toHaveAttribute('data-debug-face-indices', 'off');
+    expect(viewport).toHaveAttribute('data-debug-orphans', 'off');
+    expect(viewport).toHaveAttribute('data-debug-degenerates', 'off');
+  });
+
   it('defaults color mode to normals when normals exist and colors do not', async () => {
     const user = userEvent.setup();
     render(<App />);
@@ -130,6 +176,18 @@ describe('App integration scaffold', () => {
     await user.upload(fileInput, file);
 
     expect(screen.getByRole('combobox', { name: 'Color Mode' })).toHaveTextContent('normals-as-color');
+  });
+
+  it('disables face index labels when mesh is non-indexed', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const fileInput = screen.getByLabelText('Mesh File');
+    const file = new File([VALID_FILE_CONTENT], 'points.vtx', { type: 'text/plain' });
+    await user.upload(fileInput, file);
+
+    expect(screen.getByRole('button', { name: 'Show face indices' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Show vertex indices' })).toBeEnabled();
   });
 
   it('defaults color mode to per-vertex when both colors and normals exist', async () => {

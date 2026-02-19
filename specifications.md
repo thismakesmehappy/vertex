@@ -24,6 +24,7 @@ Vertex is a web-based TypeScript tool for loading a simplified text mesh format,
 ### Post-MVP
 - Additional export formats: glTF 2.0, PLY, FBX, USD.
 - Accessibility improvements (keyboard navigation, form labeling, focus management, contrast audits).
+- Editor UX for index mapping: indicate vertex/face numbers directly in the editor (for example, row gutters/inline annotations) so viewport labels map clearly to source text.
 
 ## 4. User Flow
 1. User creates or edits a mesh text file.

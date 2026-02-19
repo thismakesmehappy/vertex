@@ -1,15 +1,17 @@
 import { Canvas, useThree } from '@react-three/fiber';
-import { useEffect, useMemo } from 'react';
+import { Html } from '@react-three/drei';
+import { useEffect, useMemo, useRef } from 'react';
 import {
   Box3,
   BufferAttribute,
   BufferGeometry,
-  CanvasTexture,
   Color,
   DoubleSide,
   FrontSide,
-  LinearFilter,
   MathUtils,
+  Mesh as ThreeMesh,
+  Object3D,
+  Quaternion,
   Vector3,
   BackSide,
   OrthographicCamera,
@@ -37,6 +39,11 @@ type MeshViewportProps = {
   shading: ShadingMode;
   colorMode: ColorMode;
   solidColor: string;
+  debugWireframe: boolean;
+  debugShowVertexIndices: boolean;
+  debugShowFaceIndices: boolean;
+  debugHighlightOrphans: boolean;
+  debugHighlightDegenerates: boolean;
   rotationX: number;
   rotationY: number;
   cameraRadiusScale: number;
@@ -46,7 +53,12 @@ type MeshViewportProps = {
 type RenderData = {
   geometry: BufferGeometry;
   primitive: 'mesh' | 'points';
+  hasIndexedFaces: boolean;
   useVertexColor: boolean;
+  positions: Float32Array;
+  triangles: number[];
+  orphanVertexIndices: number[];
+  degenerateFaceIndices: Array<[number, number, number]>;
   center: Vector3;
   radius: number;
 };
@@ -192,13 +204,51 @@ function buildRenderData(
     geometry.setAttribute('color', new BufferAttribute(colors, 3));
   }
 
+  const orphanVertexIndices: number[] = [];
+  const degenerateFaceIndices: Array<[number, number, number]> = [];
+  if (mesh.indices.length > 0) {
+    const usedVertexIndices = new Set<number>();
+    for (const triangle of mesh.indices) {
+      const a = triangle[0] - mesh.indexBase;
+      const b = triangle[1] - mesh.indexBase;
+      const c = triangle[2] - mesh.indexBase;
+      const isInRange =
+        a >= 0 &&
+        b >= 0 &&
+        c >= 0 &&
+        a < mesh.vertexRows.length &&
+        b < mesh.vertexRows.length &&
+        c < mesh.vertexRows.length;
+      if (!isInRange) {
+        continue;
+      }
+      usedVertexIndices.add(a);
+      usedVertexIndices.add(b);
+      usedVertexIndices.add(c);
+      if (new Set([a, b, c]).size !== 3) {
+        degenerateFaceIndices.push([a, b, c]);
+      }
+    }
+
+    for (let vertexIndex = 0; vertexIndex < mesh.vertexRows.length; vertexIndex += 1) {
+      if (!usedVertexIndices.has(vertexIndex)) {
+        orphanVertexIndices.push(vertexIndex);
+      }
+    }
+  }
+
   if (mesh.primitive === 'points' && mesh.indices.length === 0) {
     geometry.computeBoundingSphere();
     const fallbackSphere = geometry.boundingSphere;
     return {
       geometry,
       primitive: 'points',
+      hasIndexedFaces: mesh.indices.length > 0,
       useVertexColor: Boolean(colors),
+      positions,
+      triangles: [],
+      orphanVertexIndices,
+      degenerateFaceIndices,
       center: fallbackSphere ? fallbackSphere.center.clone() : new Vector3(0, 0, 0),
       radius: Math.max(fallbackSphere?.radius ?? 1, 0.001)
     };
@@ -235,7 +285,12 @@ function buildRenderData(
   return {
     geometry,
     primitive: 'mesh',
+    hasIndexedFaces: mesh.indices.length > 0,
     useVertexColor: Boolean(colors),
+    positions,
+    triangles,
+    orphanVertexIndices,
+    degenerateFaceIndices,
     center,
     radius
   };
@@ -415,119 +470,108 @@ function AxisLines({ extent, styleRev }: { extent: number; styleRev: string }): 
   );
 }
 
-function createLabelTexture(text: string, color: string): CanvasTexture {
-  const canvas = document.createElement('canvas');
-  const context = canvas.getContext('2d');
-  if (!context) {
-    const fallback = new CanvasTexture(canvas);
-    return fallback;
-  }
-
-  const style = VIEWPORT_STYLE.axes.labels;
-  const fontSize = style.fontSizePx;
-  context.font = `${style.fontWeight} ${fontSize}px ${style.fontFamily}`;
-  const metrics = context.measureText(text);
-  canvas.width = Math.max(style.minCanvasWidthPx, Math.ceil(metrics.width + style.paddingXPx * 2));
-  canvas.height = fontSize + style.paddingYPx * 2;
-
-  context.font = `${style.fontWeight} ${fontSize}px ${style.fontFamily}`;
-  context.textAlign = 'center';
-  context.textBaseline = 'middle';
-  context.fillStyle = style.backgroundColor;
-  context.fillRect(0, 0, canvas.width, canvas.height);
-  context.strokeStyle = style.borderColor;
-  context.lineWidth = style.borderWidthPx;
-  context.strokeRect(2, 2, canvas.width - 4, canvas.height - 4);
-  context.fillStyle = color;
-  context.fillText(text, canvas.width / 2, canvas.height / 2 + style.textYOffsetPx);
-
-  const texture = new CanvasTexture(canvas);
-  texture.minFilter = LinearFilter;
-  texture.magFilter = LinearFilter;
-  texture.generateMipmaps = false;
-  texture.needsUpdate = true;
-  return texture;
-}
-
-function AxisLabelSprite({
+function AxisLabelTag({
   text,
   color,
   position,
-  scale,
+  occludeTargets,
   styleRev
 }: {
   text: string;
   color: string;
   position: [number, number, number];
-  scale: number;
+  occludeTargets?: Array<{ current: Object3D | null }>;
   styleRev: string;
 }): JSX.Element {
-  const texture = useMemo(() => createLabelTexture(text, color), [color, styleRev, text]);
-
-  useEffect(() => {
-    return () => {
-      texture.dispose();
-    };
-  }, [texture]);
-
-  const aspect = texture.image.width / texture.image.height;
+  const style = VIEWPORT_STYLE.axes.labels;
 
   return (
-    <sprite position={position} scale={[scale * aspect, scale, 1]} renderOrder={VIEWPORT_STYLE.axes.labels.renderOrder}>
-      <spriteMaterial map={texture} depthTest depthWrite={false} transparent toneMapped={false} />
-    </sprite>
+    <Html
+      key={`${text}-${styleRev}`}
+      position={position}
+      center
+      transform={false}
+      occlude={occludeTargets && occludeTargets.length > 0 ? (occludeTargets as never) : false}
+    >
+      <div
+        style={{
+          color,
+          background: style.backgroundColor,
+          border: `${style.borderWidthPx}px solid ${style.borderColor}`,
+          borderRadius: `${style.borderRadiusPx}px`,
+          padding: `${style.paddingYPx}px ${style.paddingXPx}px`,
+          fontFamily: style.fontFamily,
+          fontWeight: style.fontWeight,
+          fontSize: `${style.fontSizePx}px`,
+          lineHeight: 1,
+          transform: `translateY(${style.textYOffsetPx}px)`,
+          display: 'inline-flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          whiteSpace: 'nowrap',
+          pointerEvents: 'none',
+          userSelect: 'none'
+        }}
+      >
+        {text}
+      </div>
+    </Html>
   );
 }
 
-function AxisDirectionLabels({ extent, styleRev }: { extent: number; styleRev: string }): JSX.Element {
+function AxisDirectionLabels({
+  extent,
+  occludeTargets,
+  styleRev
+}: {
+  extent: number;
+  occludeTargets?: Array<{ current: Object3D | null }>;
+  styleRev: string;
+}): JSX.Element {
   const axisEnd = extent + Math.max(VIEWPORT_STYLE.axes.labels.axisEndOffsetMin, extent * VIEWPORT_STYLE.axes.labels.axisEndOffsetScale);
-  const directionScale = Math.min(
-    Math.max(VIEWPORT_STYLE.axes.labels.directionScaleMin, extent * VIEWPORT_STYLE.axes.labels.directionScalePerExtent),
-    VIEWPORT_STYLE.axes.labels.directionScaleMax
-  );
 
   return (
     <>
-      <AxisLabelSprite
+      <AxisLabelTag
         text="+X"
         color={VIEWPORT_STYLE.axes.x.labelColor}
         position={[axisEnd, 0, 0]}
-        scale={directionScale}
+        occludeTargets={occludeTargets}
         styleRev={styleRev}
       />
-      <AxisLabelSprite
+      <AxisLabelTag
         text="-X"
         color={VIEWPORT_STYLE.axes.x.labelColor}
         position={[-axisEnd, 0, 0]}
-        scale={directionScale}
+        occludeTargets={occludeTargets}
         styleRev={styleRev}
       />
-      <AxisLabelSprite
+      <AxisLabelTag
         text="+Y"
         color={VIEWPORT_STYLE.axes.y.labelColor}
         position={[0, axisEnd, 0]}
-        scale={directionScale}
+        occludeTargets={occludeTargets}
         styleRev={styleRev}
       />
-      <AxisLabelSprite
+      <AxisLabelTag
         text="-Y"
         color={VIEWPORT_STYLE.axes.y.labelColor}
         position={[0, -axisEnd, 0]}
-        scale={directionScale}
+        occludeTargets={occludeTargets}
         styleRev={styleRev}
       />
-      <AxisLabelSprite
+      <AxisLabelTag
         text="+Z"
         color={VIEWPORT_STYLE.axes.z.labelColor}
         position={[0, 0, axisEnd]}
-        scale={directionScale}
+        occludeTargets={occludeTargets}
         styleRev={styleRev}
       />
-      <AxisLabelSprite
+      <AxisLabelTag
         text="-Z"
         color={VIEWPORT_STYLE.axes.z.labelColor}
         position={[0, 0, -axisEnd]}
-        scale={directionScale}
+        occludeTargets={occludeTargets}
         styleRev={styleRev}
       />
     </>
@@ -615,11 +659,336 @@ function PlaneGrid({
   );
 }
 
+function readPosition(positions: Float32Array, vertexIndex: number): [number, number, number] {
+  const cursor = vertexIndex * 3;
+  return [positions[cursor], positions[cursor + 1], positions[cursor + 2]];
+}
+
+function DebugIndexOverlay({
+  renderData,
+  showVertexLabels,
+  showFaceLabels,
+  occludeTargets,
+  styleRev
+}: {
+  renderData: RenderData;
+  showVertexLabels: boolean;
+  showFaceLabels: boolean;
+  occludeTargets?: Array<{ current: Object3D | null }>;
+  styleRev: string;
+}): JSX.Element {
+  const { vertexLabels, faceLabels } = useMemo(() => {
+    const vertexEntries: Array<{ id: string; position: [number, number, number]; text: string }> = [];
+    const faceEntries: Array<{ id: string; position: [number, number, number]; text: string }> = [];
+    const center = renderData.center;
+    const biasDistance = Math.max(
+      renderData.radius * VIEWPORT_STYLE.debug.indices.occlusionBiasScale,
+      VIEWPORT_STYLE.debug.indices.occlusionBiasMin
+    );
+
+    function outwardBias(position: [number, number, number]): [number, number, number] {
+      const dx = position[0] - center.x;
+      const dy = position[1] - center.y;
+      const dz = position[2] - center.z;
+      const length = Math.hypot(dx, dy, dz);
+      if (length === 0) {
+        return position;
+      }
+      const scale = biasDistance / length;
+      return [position[0] + dx * scale, position[1] + dy * scale, position[2] + dz * scale];
+    }
+
+    if (showVertexLabels) {
+      const vertexLimit = Math.min(renderData.positions.length / 3, VIEWPORT_STYLE.debug.indices.maxVertexLabels);
+      for (let vertexIndex = 0; vertexIndex < vertexLimit; vertexIndex += 1) {
+        const position = readPosition(renderData.positions, vertexIndex);
+        vertexEntries.push({
+          id: `v-${vertexIndex}`,
+          position: outwardBias(position),
+          text: `v${vertexIndex}`
+        });
+      }
+    }
+
+    if (showFaceLabels) {
+      const faceLimit = Math.min(renderData.triangles.length / 3, VIEWPORT_STYLE.debug.indices.maxFaceLabels);
+      for (let faceIndex = 0; faceIndex < faceLimit; faceIndex += 1) {
+        const cursor = faceIndex * 3;
+        const a = renderData.triangles[cursor];
+        const b = renderData.triangles[cursor + 1];
+        const c = renderData.triangles[cursor + 2];
+        const av = readPosition(renderData.positions, a);
+        const bv = readPosition(renderData.positions, b);
+        const cv = readPosition(renderData.positions, c);
+        const centroid: [number, number, number] = [(av[0] + bv[0] + cv[0]) / 3, (av[1] + bv[1] + cv[1]) / 3, (av[2] + bv[2] + cv[2]) / 3];
+        faceEntries.push({
+          id: `f-${faceIndex}`,
+          position: outwardBias(centroid),
+          text: `f${faceIndex}`
+        });
+      }
+    }
+
+    return { vertexLabels: vertexEntries, faceLabels: faceEntries };
+  }, [renderData.center, renderData.positions, renderData.radius, renderData.triangles, showFaceLabels, showVertexLabels, styleRev]);
+
+  return (
+    <>
+      {vertexLabels.map((entry) => (
+        <Html
+          key={`${entry.id}-${styleRev}`}
+          position={entry.position}
+          center
+          transform={false}
+          occlude={occludeTargets && occludeTargets.length > 0 ? (occludeTargets as never) : false}
+        >
+          <div
+            style={{
+              color: VIEWPORT_STYLE.debug.indices.vertexTextColor,
+              background: VIEWPORT_STYLE.debug.indices.backgroundColor,
+              borderRadius: `${VIEWPORT_STYLE.debug.indices.borderRadiusPx}px`,
+              padding: `${VIEWPORT_STYLE.debug.indices.paddingYPx}px ${VIEWPORT_STYLE.debug.indices.paddingXPx}px`,
+              fontFamily: VIEWPORT_STYLE.debug.indices.fontFamily,
+              fontWeight: VIEWPORT_STYLE.debug.indices.fontWeight,
+              fontSize: `${VIEWPORT_STYLE.debug.indices.vertexFontSizePx}px`,
+              lineHeight: 1,
+              border: `1px solid ${VIEWPORT_STYLE.debug.indices.borderColor}`,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              whiteSpace: 'nowrap',
+              pointerEvents: 'none',
+              userSelect: 'none'
+            }}
+          >
+            {entry.text}
+          </div>
+        </Html>
+      ))}
+      {faceLabels.map((entry) => (
+        <Html
+          key={`${entry.id}-${styleRev}`}
+          position={entry.position}
+          center
+          transform={false}
+          occlude={occludeTargets && occludeTargets.length > 0 ? (occludeTargets as never) : false}
+        >
+          <div
+            style={{
+              color: VIEWPORT_STYLE.debug.indices.faceTextColor,
+              background: VIEWPORT_STYLE.debug.indices.backgroundColor,
+              borderRadius: `${VIEWPORT_STYLE.debug.indices.borderRadiusPx}px`,
+              padding: `${VIEWPORT_STYLE.debug.indices.paddingYPx}px ${VIEWPORT_STYLE.debug.indices.paddingXPx}px`,
+              fontFamily: VIEWPORT_STYLE.debug.indices.fontFamily,
+              fontWeight: VIEWPORT_STYLE.debug.indices.fontWeight,
+              fontSize: `${VIEWPORT_STYLE.debug.indices.faceFontSizePx}px`,
+              lineHeight: 1,
+              border: `1px solid ${VIEWPORT_STYLE.debug.indices.borderColor}`,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              whiteSpace: 'nowrap',
+              pointerEvents: 'none',
+              userSelect: 'none'
+            }}
+          >
+            {entry.text}
+          </div>
+        </Html>
+      ))}
+    </>
+  );
+}
+
+function DebugOrphanVertices({
+  positions,
+  orphanVertexIndices,
+  styleRev
+}: {
+  positions: Float32Array;
+  orphanVertexIndices: number[];
+  styleRev: string;
+}): JSX.Element | null {
+  const buffer = useMemo(() => {
+    if (orphanVertexIndices.length === 0) {
+      return null;
+    }
+    const values = new Float32Array(orphanVertexIndices.length * 3);
+    for (let i = 0; i < orphanVertexIndices.length; i += 1) {
+      const position = readPosition(positions, orphanVertexIndices[i]);
+      values[i * 3] = position[0];
+      values[i * 3 + 1] = position[1];
+      values[i * 3 + 2] = position[2];
+    }
+    return values;
+  }, [orphanVertexIndices, positions, styleRev]);
+
+  if (!buffer) {
+    return null;
+  }
+
+  return (
+    <points renderOrder={VIEWPORT_STYLE.debug.orphanVertices.renderOrder}>
+      <bufferGeometry>
+        <bufferAttribute attach="attributes-position" args={[buffer, 3]} />
+      </bufferGeometry>
+      <pointsMaterial
+        color={VIEWPORT_STYLE.debug.orphanVertices.color}
+        size={VIEWPORT_STYLE.debug.orphanVertices.size}
+        toneMapped={false}
+      />
+    </points>
+  );
+}
+
+function DebugDegenerateFaces({
+  positions,
+  center,
+  radius,
+  degenerateFaceIndices,
+  styleRev
+}: {
+  positions: Float32Array;
+  center: Vector3;
+  radius: number;
+  degenerateFaceIndices: Array<[number, number, number]>;
+  styleRev: string;
+}): JSX.Element | null {
+  const { segments, markerPositions, lineRadius } = useMemo(() => {
+    type DegenerateSegment = {
+      key: string;
+      midpoint: [number, number, number];
+      quaternion: Quaternion;
+      length: number;
+    };
+
+    const markerBiasDistance = Math.max(
+      radius * VIEWPORT_STYLE.debug.degenerateFaces.markerBiasScale,
+      VIEWPORT_STYLE.debug.degenerateFaces.markerBiasMin
+    );
+    const resolvedLineRadius = Math.max(
+      radius * VIEWPORT_STYLE.debug.degenerateFaces.lineRadiusScale,
+      VIEWPORT_STYLE.debug.degenerateFaces.lineRadiusMin
+    );
+
+    function outwardBias(position: [number, number, number]): [number, number, number] {
+      const dx = position[0] - center.x;
+      const dy = position[1] - center.y;
+      const dz = position[2] - center.z;
+      const length = Math.hypot(dx, dy, dz);
+      if (length === 0) {
+        return position;
+      }
+      const scale = markerBiasDistance / length;
+      return [position[0] + dx * scale, position[1] + dy * scale, position[2] + dz * scale];
+    }
+
+    const maxVertexIndex = positions.length / 3 - 1;
+    const markerIndexSet = new Set<number>();
+    const segmentSet = new Set<string>();
+    const segmentValues: DegenerateSegment[] = [];
+    const upVector = new Vector3(0, 1, 0);
+
+    for (const face of degenerateFaceIndices) {
+      const unique = Array.from(new Set(face.filter((index) => index >= 0 && index <= maxVertexIndex)));
+      for (const index of unique) {
+        markerIndexSet.add(index);
+      }
+
+      if (unique.length < 2) {
+        continue;
+      }
+
+      const a = unique[0];
+      const b = unique[1];
+      const key = a < b ? `${a}:${b}` : `${b}:${a}`;
+      if (segmentSet.has(key)) {
+        continue;
+      }
+      segmentSet.add(key);
+
+      const start = outwardBias(readPosition(positions, a));
+      const end = outwardBias(readPosition(positions, b));
+      const startVector = new Vector3(start[0], start[1], start[2]);
+      const endVector = new Vector3(end[0], end[1], end[2]);
+      const direction = endVector.clone().sub(startVector);
+      const length = direction.length();
+      if (length <= 1e-6) {
+        continue;
+      }
+      const midpoint = startVector.clone().add(endVector).multiplyScalar(0.5);
+      const quaternion = new Quaternion().setFromUnitVectors(upVector, direction.normalize());
+      segmentValues.push({
+        key,
+        midpoint: [midpoint.x, midpoint.y, midpoint.z],
+        quaternion,
+        length
+      });
+    }
+
+    const markerValues = Array.from(markerIndexSet)
+      .map((index) => outwardBias(readPosition(positions, index)))
+      .map((position) => [position[0], position[1], position[2]] as [number, number, number]);
+
+    return {
+      segments: segmentValues,
+      markerPositions: markerValues,
+      lineRadius: resolvedLineRadius
+    };
+  }, [center, degenerateFaceIndices, positions, radius, styleRev]);
+
+  if (segments.length === 0 && markerPositions.length === 0) {
+    return null;
+  }
+
+  return (
+    <>
+      {segments.map((segment) => (
+        <mesh
+          key={`deg-segment-${segment.key}-${styleRev}`}
+          position={segment.midpoint}
+          quaternion={segment.quaternion}
+          renderOrder={VIEWPORT_STYLE.debug.degenerateFaces.renderOrder}
+        >
+          <cylinderGeometry args={[lineRadius, lineRadius, segment.length, 14]} />
+          <meshBasicMaterial
+            color={VIEWPORT_STYLE.debug.degenerateFaces.lineColor}
+            opacity={VIEWPORT_STYLE.debug.degenerateFaces.lineOpacity}
+            transparent={VIEWPORT_STYLE.debug.degenerateFaces.lineOpacity < 1}
+            depthTest={false}
+            toneMapped={false}
+          />
+        </mesh>
+      ))}
+      {markerPositions.map((position, index) => (
+        <Html key={`deg-marker-${index}-${styleRev}`} position={position} center transform={false}>
+          <div
+            style={{
+              width: `${VIEWPORT_STYLE.debug.degenerateFaces.markerDiameterPx}px`,
+              height: `${VIEWPORT_STYLE.debug.degenerateFaces.markerDiameterPx}px`,
+              borderRadius: '999px',
+              border: `${VIEWPORT_STYLE.debug.degenerateFaces.markerBorderWidthPx}px solid ${VIEWPORT_STYLE.debug.degenerateFaces.markerColor}`,
+              background: 'transparent',
+              pointerEvents: 'none',
+              userSelect: 'none'
+            }}
+          />
+        </Html>
+      ))}
+    </>
+  );
+}
+
 function MeshScene({
   renderData,
   culling,
   shading,
   solidColor,
+  debugWireframe,
+  debugShowVertexIndices,
+  debugShowFaceIndices,
+  debugHighlightOrphans,
+  debugHighlightDegenerates,
   rotationX,
   rotationY,
   cameraRadiusScale,
@@ -629,11 +998,17 @@ function MeshScene({
   culling: CullingMode;
   shading: ShadingMode;
   solidColor: string;
+  debugWireframe: boolean;
+  debugShowVertexIndices: boolean;
+  debugShowFaceIndices: boolean;
+  debugHighlightOrphans: boolean;
+  debugHighlightDegenerates: boolean;
   rotationX: number;
   rotationY: number;
   cameraRadiusScale: number;
   fitRequestKey: number;
 }): JSX.Element {
+  const meshOccluderRef = useRef<ThreeMesh | null>(null);
   const styleRev = VIEWPORT_STYLE_REV;
   const side = culling === 'none' ? DoubleSide : culling === 'front' ? BackSide : FrontSide;
   const axisExtent = Math.max(renderData.radius * VIEWPORT_STYLE.axes.extentScale, VIEWPORT_STYLE.axes.extentMin);
@@ -646,6 +1021,7 @@ function MeshScene({
   );
   const materialColor = renderData.useVertexColor ? VIEWPORT_STYLE.mesh.vertexColorFallback : solidColor;
   const materialModeKey = renderData.useVertexColor ? 'vertex' : `solid-${solidColor}`;
+  const occludeTargets = renderData.primitive === 'mesh' ? [meshOccluderRef] : undefined;
 
   return (
     <>
@@ -696,7 +1072,7 @@ function MeshScene({
       />
       <AxisLines extent={axisExtent} styleRev={styleRev} />
       <AxisTicks extent={axisExtent} divisions={tickDivisions} styleRev={styleRev} />
-      <AxisDirectionLabels extent={axisExtent} styleRev={styleRev} />
+      <AxisDirectionLabels extent={axisExtent} occludeTargets={occludeTargets} styleRev={styleRev} />
 
       {shading !== 'unlit' ? (
         <>
@@ -716,29 +1092,72 @@ function MeshScene({
           />
         </points>
       ) : (
-        <mesh geometry={renderData.geometry}>
-          {shading === 'unlit' ? (
-            <meshBasicMaterial
-              key={`basic-${materialModeKey}`}
-              color={materialColor}
-              side={side}
-              vertexColors={renderData.useVertexColor}
-              toneMapped={false}
-            />
-          ) : (
-            <meshStandardMaterial
-              key={`std-${shading}-${materialModeKey}`}
-              color={materialColor}
-              flatShading={shading === 'flat'}
-              side={side}
-              vertexColors={renderData.useVertexColor}
-              metalness={0}
-              roughness={1}
-              toneMapped={false}
-            />
-          )}
-        </mesh>
+        <>
+          <mesh ref={meshOccluderRef} geometry={renderData.geometry} renderOrder={-10}>
+            <meshBasicMaterial side={DoubleSide} colorWrite={false} depthWrite={false} transparent opacity={0} />
+          </mesh>
+          <mesh geometry={renderData.geometry}>
+            {shading === 'unlit' ? (
+              <meshBasicMaterial
+                key={`basic-${materialModeKey}`}
+                color={materialColor}
+                side={side}
+                vertexColors={renderData.useVertexColor}
+                toneMapped={false}
+              />
+            ) : (
+              <meshStandardMaterial
+                key={`std-${shading}-${materialModeKey}`}
+                color={materialColor}
+                flatShading={shading === 'flat'}
+                side={side}
+                vertexColors={renderData.useVertexColor}
+                metalness={0}
+                roughness={1}
+                toneMapped={false}
+              />
+            )}
+          </mesh>
+        </>
       )}
+
+      {debugWireframe && renderData.primitive === 'mesh' ? (
+        <mesh geometry={renderData.geometry} renderOrder={VIEWPORT_STYLE.debug.wireframe.renderOrder}>
+          <meshBasicMaterial
+            color={VIEWPORT_STYLE.debug.wireframe.color}
+            wireframe
+            side={side}
+            transparent
+            opacity={VIEWPORT_STYLE.debug.wireframe.opacity}
+            toneMapped={false}
+            polygonOffset
+            polygonOffsetFactor={-1}
+            polygonOffsetUnits={-1}
+          />
+        </mesh>
+      ) : null}
+
+      {debugHighlightOrphans ? (
+        <DebugOrphanVertices positions={renderData.positions} orphanVertexIndices={renderData.orphanVertexIndices} styleRev={styleRev} />
+      ) : null}
+      {debugHighlightDegenerates ? (
+        <DebugDegenerateFaces
+          positions={renderData.positions}
+          center={renderData.center}
+          radius={renderData.radius}
+          degenerateFaceIndices={renderData.degenerateFaceIndices}
+          styleRev={styleRev}
+        />
+      ) : null}
+      {debugShowVertexIndices || debugShowFaceIndices ? (
+        <DebugIndexOverlay
+          renderData={renderData}
+          showVertexLabels={debugShowVertexIndices}
+          showFaceLabels={debugShowFaceIndices && renderData.hasIndexedFaces}
+          occludeTargets={occludeTargets}
+          styleRev={styleRev}
+        />
+      ) : null}
     </>
   );
 }
@@ -759,6 +1178,11 @@ export function MeshViewport({
   shading,
   colorMode,
   solidColor,
+  debugWireframe,
+  debugShowVertexIndices,
+  debugShowFaceIndices,
+  debugHighlightOrphans,
+  debugHighlightDegenerates,
   rotationX,
   rotationY,
   cameraRadiusScale,
@@ -794,6 +1218,11 @@ export function MeshViewport({
       data-winding={winding}
       data-shading={shading}
       data-color-mode={colorMode}
+      data-debug-wireframe={debugWireframe ? 'on' : 'off'}
+      data-debug-vertex-indices={debugShowVertexIndices ? 'on' : 'off'}
+      data-debug-face-indices={debugShowFaceIndices ? 'on' : 'off'}
+      data-debug-orphans={debugHighlightOrphans ? 'on' : 'off'}
+      data-debug-degenerates={debugHighlightDegenerates ? 'on' : 'off'}
       className="rounded-lg border border-border bg-muted p-3"
       style={{ width: `${width}px`, height: `${height}px` }}
     >
@@ -813,6 +1242,11 @@ export function MeshViewport({
             culling={culling}
             shading={shading}
             solidColor={solidColor}
+            debugWireframe={debugWireframe}
+            debugShowVertexIndices={debugShowVertexIndices}
+            debugShowFaceIndices={debugShowFaceIndices}
+            debugHighlightOrphans={debugHighlightOrphans}
+            debugHighlightDegenerates={debugHighlightDegenerates}
             rotationX={rotationX}
             rotationY={rotationY}
             cameraRadiusScale={cameraRadiusScale}

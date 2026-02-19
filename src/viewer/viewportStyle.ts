@@ -3,6 +3,8 @@ const redHex = "#fca5a5";
 const blueHex = "#93c5fd";
 const gridMajorHex = "#000";
 const gridMinorHex = "#e5e7eb";
+const labelFontSize = 18;
+const labelFontWeight = 200;
 
 type AxisVisualStyle = {
   lineColor: [number, number, number];
@@ -68,20 +70,17 @@ export const VIEWPORT_STYLE = {
     },
     labels: {
       fontFamily: 'Menlo, Monaco, Consolas, monospace',
-      fontWeight: 600,
-      fontSizePx: 72,
-      minCanvasWidthPx: 96,
-      paddingXPx: 26,
-      paddingYPx: 16,
-      textYOffsetPx: 2,
+      fontWeight: labelFontWeight,
+      fontSizePx: labelFontSize,
+      paddingXPx: 5,
+      paddingYPx: 5,
+      textYOffsetPx: 1,
       backgroundColor: 'rgba(15, 23, 42, 0.76)',
       borderColor: 'rgba(241, 245, 249, 0.9)',
-      borderWidthPx: 4,
-      directionScaleMin: 0.16,
-      directionScaleMax: 0.74,
-      directionScalePerExtent: 0.1,
-      axisEndOffsetMin: 0.2,
-      axisEndOffsetScale: 0.12,
+      borderWidthPx: 2,
+      borderRadiusPx: 8,
+      axisEndOffsetMin: 0.1,
+      axisEndOffsetScale: 0.1,
       renderOrder: 5
     }
   },
@@ -116,6 +115,47 @@ export const VIEWPORT_STYLE = {
       rotation: [0, 0, Math.PI / 2],
       skipOriginMajorLine: true
     } as GridPlaneStyle
+  },
+  debug: {
+    wireframe: {
+      color: '#111827',
+      opacity: 0.85,
+      renderOrder: 6
+    },
+    orphanVertices: {
+      color: '#ef4444',
+      size: 0.055,
+      renderOrder: 7
+    },
+    degenerateFaces: {
+      lineColor: '#f59e0b',
+      lineRadiusMin: 0.004,
+      lineRadiusScale: 0.012,
+      lineOpacity: 1,
+      markerColor: '#facc15',
+      markerDiameterPx: 12,
+      markerBorderWidthPx: 2,
+      markerBiasMin: 0.006,
+      markerBiasScale: 0.02,
+      renderOrder: 9
+    },
+    indices: {
+      maxVertexLabels: 120,
+      maxFaceLabels: 120,
+      fontFamily: 'Menlo, Monaco, Consolas, monospace',
+      fontWeight: labelFontWeight,
+      vertexFontSizePx: labelFontSize,
+      faceFontSizePx: labelFontSize,
+      paddingXPx: 3,
+      paddingYPx: 1,
+      borderRadiusPx: 3,
+      occlusionBiasMin: 0.005,
+      occlusionBiasScale: 0.015,
+      backgroundColor: 'rgba(15, 23, 42, 0.8)',
+      borderColor: 'rgba(226, 232, 240, 0.9)',
+      vertexTextColor: '#93c5fd',
+      faceTextColor: '#fcd34d'
+    }
   }
 } as const;
 

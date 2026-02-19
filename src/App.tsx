@@ -94,6 +94,11 @@ export function App(): JSX.Element {
   const [colorMode, setColorMode] = useState<ColorMode>('solid');
   const [solidColor, setSolidColor] = useState<string>(SOLID_COLOR_PRESETS[0].color);
   const [solidColorPreset, setSolidColorPreset] = useState<SolidColorPresetId>(SOLID_COLOR_PRESETS[0].id);
+  const [debugWireframe, setDebugWireframe] = useState<boolean>(false);
+  const [debugShowVertexIndices, setDebugShowVertexIndices] = useState<boolean>(false);
+  const [debugShowFaceIndices, setDebugShowFaceIndices] = useState<boolean>(false);
+  const [debugHighlightOrphans, setDebugHighlightOrphans] = useState<boolean>(false);
+  const [debugHighlightDegenerates, setDebugHighlightDegenerates] = useState<boolean>(false);
   const [rotationX, setRotationX] = useState<number>(0);
   const [rotationY, setRotationY] = useState<number>(0);
   const [cameraRadiusScale, setCameraRadiusScale] = useState<number>(1);
@@ -144,6 +149,7 @@ export function App(): JSX.Element {
   const unsavedSummary = unsavedTargets.length > 0 ? unsavedTargets.join(', ') : 'none';
 
   const diagnostics = result?.diagnostics ?? [];
+  const hasIndexedFaces = useMemo(() => Boolean(result?.mesh.indices.length), [result]);
   const hasVertexColor = useMemo(() => meshSupportsVertexColor(result), [result]);
   const hasNormals = useMemo(() => meshSupportsNormals(result), [result]);
   const errorCount = useMemo(() => diagnostics.filter((item) => item.severity === 'error').length, [diagnostics]);
@@ -160,6 +166,12 @@ export function App(): JSX.Element {
       setColorMode(preferredMode);
     }
   }, [colorMode, hasNormals, hasVertexColor]);
+
+  useEffect(() => {
+    if (!hasIndexedFaces && debugShowFaceIndices) {
+      setDebugShowFaceIndices(false);
+    }
+  }, [debugShowFaceIndices, hasIndexedFaces]);
 
   const applyParse = useCallback((source: string, action: 'load' | 'reload' | 'parse'): void => {
     const parsed = parseMesh(source);
@@ -522,6 +534,11 @@ export function App(): JSX.Element {
     setColorMode(getPreferredColorMode(hasVertexColor, hasNormals));
     setSolidColor(SOLID_COLOR_PRESETS[0].color);
     setSolidColorPreset(SOLID_COLOR_PRESETS[0].id);
+    setDebugWireframe(false);
+    setDebugShowVertexIndices(false);
+    setDebugShowFaceIndices(false);
+    setDebugHighlightOrphans(false);
+    setDebugHighlightDegenerates(false);
     setRotationX(0);
     setRotationY(0);
     setCameraRadiusScale(1);
@@ -802,6 +819,58 @@ export function App(): JSX.Element {
               {colorMode !== 'solid' ? <p className="mt-1 text-xs text-muted-foreground">Available only in solid mode.</p> : null}
             </div>
 
+            <div className="col-span-2">
+              <Label>Debug Panel</Label>
+              <div className="mt-1 flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={debugWireframe ? 'default' : 'outline'}
+                  aria-pressed={debugWireframe}
+                  onClick={() => setDebugWireframe((value) => !value)}
+                >
+                  Wireframe overlay
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={debugShowVertexIndices ? 'default' : 'outline'}
+                  aria-pressed={debugShowVertexIndices}
+                  onClick={() => setDebugShowVertexIndices((value) => !value)}
+                >
+                  Show vertex indices
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={debugShowFaceIndices ? 'default' : 'outline'}
+                  aria-pressed={debugShowFaceIndices}
+                  disabled={!hasIndexedFaces}
+                  onClick={() => setDebugShowFaceIndices((value) => !value)}
+                >
+                  Show face indices
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={debugHighlightOrphans ? 'default' : 'outline'}
+                  aria-pressed={debugHighlightOrphans}
+                  onClick={() => setDebugHighlightOrphans((value) => !value)}
+                >
+                  Highlight orphan vertices
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={debugHighlightDegenerates ? 'default' : 'outline'}
+                  aria-pressed={debugHighlightDegenerates}
+                  onClick={() => setDebugHighlightDegenerates((value) => !value)}
+                >
+                  Highlight degenerate faces
+                </Button>
+              </div>
+            </div>
+
             <div>
               <Label htmlFor="culling-select">Culling</Label>
               <Select value={culling} onValueChange={(value) => setCulling(value as CullingMode)}>
@@ -992,6 +1061,11 @@ export function App(): JSX.Element {
           shading={shading}
           colorMode={colorMode}
           solidColor={solidColor}
+          debugWireframe={debugWireframe}
+          debugShowVertexIndices={debugShowVertexIndices}
+          debugShowFaceIndices={debugShowFaceIndices}
+          debugHighlightOrphans={debugHighlightOrphans}
+          debugHighlightDegenerates={debugHighlightDegenerates}
           rotationX={rotationX}
           rotationY={rotationY}
           cameraRadiusScale={cameraRadiusScale}
