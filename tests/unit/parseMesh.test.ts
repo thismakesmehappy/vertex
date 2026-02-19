@@ -36,4 +36,98 @@ describe('parseMesh', () => {
     const result = parseMesh(source);
     expect(result.diagnostics.some((d) => d.code === 'VTX-PARSE-001')).toBe(true);
   });
+
+  it('requires !format as first non-comment line', () => {
+    const source = `# comment
+!attribute vertex3
+!format vertex-ascii 1.0
+!end_header
+0 0 0`;
+
+    const result = parseMesh(source);
+    expect(result.diagnostics.some((d) => d.code === 'VTX-HDR-004' && d.line === 2)).toBe(true);
+  });
+
+  it('errors when !indices appears in header', () => {
+    const source = `!format vertex-ascii 1.0
+!attribute vertex3
+!indices
+!end_header
+0 0 0`;
+
+    const result = parseMesh(source);
+    expect(result.diagnostics.some((d) => d.code === 'VTX-HDR-004' && d.line === 3)).toBe(true);
+  });
+
+  it('allows !indices marker after blank line following vertex rows', () => {
+    const source = `!format vertex-ascii 1.0
+!attribute vertex3
+!faces triangles
+!end_header
+0 0 0
+1 0 0
+0 1 0
+
+!indices
+0 1 2`;
+
+    const result = parseMesh(source);
+    const errors = result.diagnostics.filter((d) => d.severity === 'error');
+    expect(errors).toHaveLength(0);
+    expect(result.mesh.indices).toHaveLength(1);
+  });
+
+  it('errors when !primitive is declared with !indices section', () => {
+    const source = `!format vertex-ascii 1.0
+!attribute vertex3
+!primitive triangles
+!faces triangles
+!end_header
+0 0 0
+1 0 0
+0 1 0
+!indices
+0 1 2`;
+
+    const result = parseMesh(source);
+    expect(result.diagnostics.some((d) => d.code === 'VTX-HDR-004' && d.line === 3)).toBe(true);
+  });
+
+  it('errors on non-empty trailing data when !indices marker is missing', () => {
+    const source = `!format vertex-ascii 1.0
+!attribute vertex3
+!end_header
+0 0 0
+1 0 0
+0 1 0
+
+0 1 2`;
+
+    const result = parseMesh(source);
+    expect(result.diagnostics.some((d) => d.code === 'VTX-HDR-004' && d.line === 8)).toBe(true);
+  });
+
+  it('errors when triangle_strip has fewer than 3 vertices', () => {
+    const source = `!format vertex-ascii 1.0
+!attribute vertex3
+!primitive triangle_strip
+!end_header
+0 0 0
+1 0 0`;
+
+    const result = parseMesh(source);
+    expect(result.diagnostics.some((d) => d.code === 'VTX-GEO-003')).toBe(true);
+  });
+
+  it('errors when triangle_fan has fewer than 3 vertices', () => {
+    const source = `!format vertex-ascii 1.0
+!attribute vertex3
+!primitive triangle_fan
+!end_header
+0 0 0
+1 0 0`;
+
+    const result = parseMesh(source);
+    expect(result.diagnostics.some((d) => d.code === 'VTX-GEO-003')).toBe(true);
+  });
 });
