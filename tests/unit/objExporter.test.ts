@@ -17,7 +17,10 @@ describe('exportObj', () => {
         [1, 0, 0, 0, 255, 0],
         [0, 1, 0, 0, 0, 255]
       ],
-      indices: [[0, 1, 2]]
+      vertexRowLines: [1, 2, 3],
+      indices: [[0, 1, 2]],
+      indexRowLines: [4],
+      primitiveLine: 1
     };
 
     const text = exportObj(mesh);

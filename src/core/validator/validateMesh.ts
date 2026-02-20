@@ -1,6 +1,11 @@
 import { DIAGNOSTIC_CODES } from '../diagnostics/codes';
 import type { Diagnostic, MeshData } from '../mesh/types';
 
+type CountHint = {
+  value: number | null;
+  line: number | null;
+};
+
 function addDiagnostic(
   diagnostics: Diagnostic[],
   line: number,
@@ -14,47 +19,50 @@ function addDiagnostic(
 export function validateMesh(
   mesh: MeshData,
   diagnostics: Diagnostic[],
-  vertexCountHint: number | null,
-  faceCountHint: number | null
+  vertexCountHint: CountHint,
+  faceCountHint: CountHint
 ): void {
-  if (vertexCountHint !== null && vertexCountHint !== mesh.vertexRows.length) {
+  if (vertexCountHint.value !== null && vertexCountHint.value !== mesh.vertexRows.length) {
     addDiagnostic(
       diagnostics,
-      1,
+      vertexCountHint.line ?? mesh.primitiveLine ?? 1,
       'HDR_INVALID_VALUE',
       'warning',
-      `!vertex_count mismatch: expected ${vertexCountHint}, got ${mesh.vertexRows.length}`
+      `!vertex_count mismatch: expected ${vertexCountHint.value}, got ${mesh.vertexRows.length}`
     );
   }
 
   if (mesh.indices.length > 0) {
     const used = new Set<number>();
-    for (const triangle of mesh.indices) {
+    for (let faceIndex = 0; faceIndex < mesh.indices.length; faceIndex += 1) {
+      const triangle = mesh.indices[faceIndex];
+      const faceLine = mesh.indexRowLines[faceIndex] ?? mesh.primitiveLine ?? 1;
       const zeroBased = triangle.map((v) => v - mesh.indexBase);
 
       if (new Set(zeroBased).size !== 3) {
-        addDiagnostic(diagnostics, 1, 'GEO_DEGENERATE_FACE', 'error', `Degenerate face detected: ${triangle.join(' ')}`);
+        addDiagnostic(diagnostics, faceLine, 'GEO_DEGENERATE_FACE', 'error', `Degenerate face detected: ${triangle.join(' ')}`);
       }
 
       for (const index of zeroBased) {
         if (index < 0 || index >= mesh.vertexRows.length) {
-          addDiagnostic(diagnostics, 1, 'GEO_INDEX_OUT_OF_RANGE', 'error', `Index out of range: ${index + mesh.indexBase}`);
+          addDiagnostic(diagnostics, faceLine, 'GEO_INDEX_OUT_OF_RANGE', 'error', `Index out of range: ${index + mesh.indexBase}`);
         } else {
           used.add(index);
         }
       }
     }
 
-    for (let i = 0; i < mesh.vertexRows.length; i += 1) {
-      if (!used.has(i)) {
-        addDiagnostic(diagnostics, 1, 'GEO_ORPHAN_VERTEX', 'warning', `Orphan vertex at index ${i}`);
+    for (let vertexIndex = 0; vertexIndex < mesh.vertexRows.length; vertexIndex += 1) {
+      if (!used.has(vertexIndex)) {
+        const vertexLine = mesh.vertexRowLines[vertexIndex] ?? mesh.primitiveLine ?? 1;
+        addDiagnostic(diagnostics, vertexLine, 'GEO_ORPHAN_VERTEX', 'warning', `Orphan vertex at index ${vertexIndex}`);
       }
     }
   } else {
     if (mesh.primitive === 'triangles' && mesh.vertexRows.length % 3 !== 0) {
       addDiagnostic(
         diagnostics,
-        1,
+        mesh.vertexRowLines[mesh.vertexRowLines.length - 1] ?? mesh.primitiveLine ?? 1,
         'GEO_PRIMITIVE_MISMATCH',
         'error',
         `Non-indexed triangles require row count divisible by 3, got ${mesh.vertexRows.length}`
@@ -64,7 +72,7 @@ export function validateMesh(
     if ((mesh.primitive === 'triangle_strip' || mesh.primitive === 'triangle_fan') && mesh.vertexRows.length < 3) {
       addDiagnostic(
         diagnostics,
-        1,
+        mesh.primitiveLine ?? 1,
         'GEO_PRIMITIVE_MISMATCH',
         'error',
         `Non-indexed ${mesh.primitive} requires at least 3 vertices, got ${mesh.vertexRows.length}`
@@ -72,13 +80,13 @@ export function validateMesh(
     }
   }
 
-  if (faceCountHint !== null && faceCountHint !== mesh.indices.length) {
+  if (faceCountHint.value !== null && faceCountHint.value !== mesh.indices.length) {
     addDiagnostic(
       diagnostics,
-      1,
+      faceCountHint.line ?? mesh.indexRowLines[mesh.indexRowLines.length - 1] ?? mesh.primitiveLine ?? 1,
       'HDR_INVALID_VALUE',
       'warning',
-      `!face_count mismatch: expected ${faceCountHint}, got ${mesh.indices.length}`
+      `!face_count mismatch: expected ${faceCountHint.value}, got ${mesh.indices.length}`
     );
   }
 
@@ -87,19 +95,21 @@ export function validateMesh(
     return;
   }
 
-  for (const row of mesh.vertexRows) {
+  for (let rowIndex = 0; rowIndex < mesh.vertexRows.length; rowIndex += 1) {
+    const row = mesh.vertexRows[rowIndex];
+    const rowLine = mesh.vertexRowLines[rowIndex] ?? mesh.primitiveLine ?? 1;
     const nx = row[normalOffset];
     const ny = row[normalOffset + 1];
     const nz = row[normalOffset + 2];
     const magnitude = Math.sqrt(nx * nx + ny * ny + nz * nz);
 
     if (magnitude === 0) {
-      addDiagnostic(diagnostics, 1, 'NRM_ZERO_VECTOR', 'error', 'Zero-length normal encountered');
+      addDiagnostic(diagnostics, rowLine, 'NRM_ZERO_VECTOR', 'error', 'Zero-length normal encountered');
       continue;
     }
 
     if (Math.abs(magnitude - 1) > 1e-3) {
-      addDiagnostic(diagnostics, 1, 'NRM_NON_UNIT_NORMALIZED', 'warning', 'Non-unit normal will be normalized at runtime');
+      addDiagnostic(diagnostics, rowLine, 'NRM_NON_UNIT_NORMALIZED', 'warning', 'Non-unit normal will be normalized at runtime');
     }
   }
 }

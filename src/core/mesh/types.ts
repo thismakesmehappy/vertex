@@ -21,8 +21,11 @@ export interface Diagnostic {
 export interface MeshData {
   attributes: AttributeDefinition[];
   vertexRows: number[][];
+  vertexRowLines: number[];
   indices: number[][];
+  indexRowLines: number[];
   primitive: PrimitiveMode;
+  primitiveLine: number;
   indexBase: 0 | 1;
   source: string;
 }

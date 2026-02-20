@@ -82,7 +82,9 @@ export function parseMesh(text: string): ParseResult {
   let primitiveDirectiveLine = 1;
   let facesTriangles = false;
   let vertexCountHint: number | null = null;
+  let vertexCountHintLine: number | null = null;
   let faceCountHint: number | null = null;
+  let faceCountHintLine: number | null = null;
   let headerEnd = -1;
 
   let firstNonCommentLine = -1;
@@ -196,6 +198,7 @@ export function parseMesh(text: string): ParseResult {
           addDiagnostic(diagnostics, lineNumber, 'HDR_INVALID_VALUE', 'error', 'Invalid !vertex_count value');
         } else {
           vertexCountHint = value;
+          vertexCountHintLine = lineNumber;
         }
         break;
       }
@@ -205,6 +208,7 @@ export function parseMesh(text: string): ParseResult {
           addDiagnostic(diagnostics, lineNumber, 'HDR_INVALID_VALUE', 'error', 'Invalid !face_count value');
         } else {
           faceCountHint = value;
+          faceCountHintLine = lineNumber;
         }
         break;
       }
@@ -237,7 +241,9 @@ export function parseMesh(text: string): ParseResult {
 
   const expectedTokens = attributes.reduce((sum, item) => sum + item.components, 0);
   const vertexRows: number[][] = [];
+  const vertexRowLines: number[] = [];
   const indices: number[][] = [];
+  const indexRowLines: number[] = [];
   let hasIndices = false;
   let indicesDirectiveLine = headerEnd + 1;
 
@@ -298,6 +304,7 @@ export function parseMesh(text: string): ParseResult {
 
     if (!rowFailed) {
       vertexRows.push(row);
+      vertexRowLines.push(lineNumber);
     }
   }
 
@@ -351,6 +358,7 @@ export function parseMesh(text: string): ParseResult {
 
     if (!failed) {
       indices.push(tri);
+      indexRowLines.push(lineNumber);
     }
   }
 
@@ -362,16 +370,26 @@ export function parseMesh(text: string): ParseResult {
     addDiagnostic(diagnostics, indicesDirectiveLine, 'HDR_MISSING_REQUIRED', 'error', '!faces triangles is required when !indices exists');
   }
 
+  const primitiveLine = primitiveDeclared ? primitiveDirectiveLine : (vertexRowLines[0] ?? indexRowLines[0] ?? Math.max(1, headerEnd + 1));
+
   const mesh: MeshData = {
     attributes,
     vertexRows,
+    vertexRowLines,
     indices,
+    indexRowLines,
     primitive,
+    primitiveLine,
     indexBase,
     source: text
   };
 
-  validateMesh(mesh, diagnostics, vertexCountHint, faceCountHint);
+  validateMesh(
+    mesh,
+    diagnostics,
+    { value: vertexCountHint, line: vertexCountHintLine },
+    { value: faceCountHint, line: faceCountHintLine }
+  );
 
   diagnostics.sort((a, b) => a.line - b.line || a.code.localeCompare(b.code));
 

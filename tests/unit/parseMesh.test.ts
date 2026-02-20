@@ -130,4 +130,55 @@ describe('parseMesh', () => {
     const result = parseMesh(source);
     expect(result.diagnostics.some((d) => d.code === 'VTX-GEO-003')).toBe(true);
   });
+
+  it('reports index diagnostics on index-row line numbers', () => {
+    const source = `!format vertex-ascii 1.0
+!attribute vertex3
+!faces triangles
+!end_header
+0 0 0
+1 0 0
+0 1 0
+!indices
+0 1 9`;
+
+    const result = parseMesh(source);
+    expect(result.diagnostics.some((d) => d.code === 'VTX-GEO-001' && d.line === 9)).toBe(true);
+  });
+
+  it('reports orphan and normal diagnostics on source vertex-row lines', () => {
+    const source = `!format vertex-ascii 1.0
+!attribute vertex3
+!attribute normal3
+!faces triangles
+!end_header
+0 0 0 0 0 1
+1 0 0 0 0 1
+0 1 0 0 0 1
+0 0 1 0 0 0
+!indices
+0 1 2`;
+
+    const result = parseMesh(source);
+    expect(result.diagnostics.some((d) => d.code === 'VTX-GEO-004' && d.line === 9)).toBe(true);
+    expect(result.diagnostics.some((d) => d.code === 'VTX-NRM-001' && d.line === 9)).toBe(true);
+  });
+
+  it('reports count hint mismatches at hint directive lines', () => {
+    const source = `!format vertex-ascii 1.0
+!attribute vertex3
+!vertex_count 2
+!face_count 2
+!faces triangles
+!end_header
+0 0 0
+1 0 0
+0 1 0
+!indices
+0 1 2`;
+
+    const result = parseMesh(source);
+    expect(result.diagnostics.some((d) => d.code === 'VTX-HDR-004' && d.line === 3)).toBe(true);
+    expect(result.diagnostics.some((d) => d.code === 'VTX-HDR-004' && d.line === 4)).toBe(true);
+  });
 });
