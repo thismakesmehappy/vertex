@@ -1,0 +1,13 @@
+# @fixture: valid-tabs-spaces
+# @category: valid
+# @expected: parse + render success
+# @primary_diagnostic: none
+!format vertex-ascii 1.0
+!attribute vertex3
+!faces triangles
+!end_header
+0	0	0
+1    0    0
+0	1    0
+!indices
+0	1	2

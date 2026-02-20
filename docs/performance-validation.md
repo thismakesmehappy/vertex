@@ -25,10 +25,11 @@ Use `npm run build && npm run preview` and measure:
 - recovery behavior on parse/resource failures
 
 ## Results
-- Parser benchmark run completed on 2026-02-19:
-  - small-indexed (10k vertices): 21.36 ms (target 200 ms) -> pass
-  - medium-indexed (100k vertices): 148.34 ms (target 1500 ms) -> pass
-  - large-indexed (500k vertices): 1509.07 ms (target 8000 ms) -> pass
+- Parser benchmark run completed on 2026-02-20:
+  - small-indexed (10k vertices): 13.80 ms (target 200 ms) -> pass
+  - medium-indexed (100k vertices): 110.02 ms (target 1500 ms) -> pass
+  - large-indexed (500k vertices): 551.42 ms (target 8000 ms) -> pass
+- Parser execution path now supports worker offload with progress updates and cancel action in UI.
 - Remaining:
-  - collect first-render timings in browser for small/medium/large fixtures
-  - complete Chrome/Firefox/Safari manual performance notes on release baseline hardware
+  - collect first-render timings in browser for small/medium/large fixtures (Chrome/Firefox/Safari)
+  - record those browser timings on release baseline hardware

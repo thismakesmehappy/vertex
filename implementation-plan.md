@@ -15,8 +15,9 @@
 - Added viewport ratio lock/unlock with custom `W:H` ratio input and integration coverage.
 - Added parser/validator line-aware diagnostics for vertex/index/hint-derived issues.
 - Added milestone-6 validation artifacts (`docs/performance-validation.md`, `docs/browser-validation.md`) and parser benchmark harness (`npm run bench:parser`).
+- Added off-main-thread parse execution (worker) with progress reporting and cancel action for long parse runs.
 - Added fixture pack improvements (`fixtures/index.html` auto-load + metadata-driven listing).
-- Added additional fixture corpus files (valid + invalid coverage expansion).
+- Expanded fixture corpus and fixture-driven test coverage across required valid/invalid categories.
 - Added offline packaging target (`build:offline`) to produce a self-contained HTML bundle.
 
 ## Milestone 1 - Project Foundation
@@ -115,8 +116,4 @@ Deliverables:
 ## Current Gaps
 - Complete browser-side first-render timing measurements and record them in `docs/performance-validation.md`.
 - Execute manual browser validation (Chrome/Firefox/Safari) and record pass/fail notes in `docs/browser-validation.md`.
-- Expand automated fixture tests further to fully cover every required fixture category from the spec.
-- Implement non-functional parser UX items from spec section 13:
-  - off-main-thread parse for large files (Web Worker),
-  - progress indicator and cancel support for long parse runs.
 - Post-MVP: design editor-side mapping for viewport debug labels (`vN`/`fN`) with explicit source-row indicators.

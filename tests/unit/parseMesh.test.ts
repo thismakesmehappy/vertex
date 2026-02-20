@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseMesh } from '../../src/core/parser/parseMesh';
+import { ParseCancelledError, parseMesh } from '../../src/core/parser/parseMesh';
 
 describe('parseMesh', () => {
   it('accepts comma decimal separator', () => {
@@ -180,5 +180,49 @@ describe('parseMesh', () => {
     const result = parseMesh(source);
     expect(result.diagnostics.some((d) => d.code === 'VTX-HDR-004' && d.line === 3)).toBe(true);
     expect(result.diagnostics.some((d) => d.code === 'VTX-HDR-004' && d.line === 4)).toBe(true);
+  });
+
+  it('emits progress updates through parse stages', () => {
+    const source = `!format vertex-ascii 1.0
+!attribute vertex3
+!faces triangles
+!end_header
+0 0 0
+1 0 0
+0 1 0
+!indices
+0 1 2`;
+
+    const progressValues: number[] = [];
+    const stages: string[] = [];
+    parseMesh(source, {
+      onProgress: (progress) => {
+        progressValues.push(progress.percent);
+        stages.push(progress.stage);
+      }
+    });
+
+    expect(progressValues.length).toBeGreaterThan(1);
+    expect(progressValues[progressValues.length - 1]).toBe(100);
+    expect(stages.includes('header')).toBe(true);
+    expect(stages.includes('vertices')).toBe(true);
+    expect(stages.includes('indices')).toBe(true);
+    expect(stages.includes('done')).toBe(true);
+  });
+
+  it('supports cancellation via parse options', () => {
+    const source = `!format vertex-ascii 1.0
+!attribute vertex3
+!primitive triangles
+!end_header
+0 0 0
+1 0 0
+0 1 0`;
+
+    expect(() =>
+      parseMesh(source, {
+        shouldCancel: () => true
+      })
+    ).toThrow(ParseCancelledError);
   });
 });

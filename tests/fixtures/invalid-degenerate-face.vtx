@@ -1,0 +1,13 @@
+# @fixture: invalid-degenerate-face
+# @category: invalid-geometry
+# @expected: parse error
+# @primary_diagnostic: VTX-GEO-002
+!format vertex-ascii 1.0
+!attribute vertex3
+!faces triangles
+!end_header
+0 0 0
+1 0 0
+0 1 0
+!indices
+0 1 1

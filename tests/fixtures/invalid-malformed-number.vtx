@@ -1,0 +1,9 @@
+# @fixture: invalid-malformed-number
+# @category: invalid-numeric
+# @expected: parse error
+# @primary_diagnostic: VTX-PARSE-002
+!format vertex-ascii 1.0
+!attribute vertex3
+!primitive points
+!end_header
+0..1 0 0

@@ -12,7 +12,8 @@ import { Textarea } from './components/ui/textarea';
 import { exportGltf, type GltfIndexMode } from './core/exporters/gltf';
 import { exportObj } from './core/exporters/obj';
 import type { ParseResult } from './core/mesh/types';
-import { parseMesh } from './core/parser/parseMesh';
+import { parseMesh, type ParseProgressStage } from './core/parser/parseMesh';
+import type { ParseAction, ParseWorkerMessage, ParseWorkerRequest } from './core/parser/workerProtocol';
 import { MeshViewport } from './viewer/MeshViewport';
 
 type ProjectionMode = 'perspective' | 'orthographic';
@@ -33,6 +34,9 @@ type LiveFileHandle = {
   createWritable?: () => Promise<WritableHandle>;
 };
 
+type ParseStatusMode = 'idle' | 'active';
+type FileLoadStatusMode = 'idle' | 'reading';
+
 const COLOR_ATTRIBUTE_NAMES = new Set(['color3f', 'color4f', 'color3i', 'color4i']);
 
 const SOLID_COLOR_PRESETS = [
@@ -42,6 +46,8 @@ const SOLID_COLOR_PRESETS = [
   { id: 'amber', label: 'amber', color: '#fbbf24' },
   { id: 'rose', label: 'rose', color: '#fb7185' }
 ] as const;
+
+const LARGE_EDITOR_TEXT_THRESHOLD = 1_000_000;
 
 type SolidColorPresetId = (typeof SOLID_COLOR_PRESETS)[number]['id'] | 'custom';
 
@@ -101,6 +107,23 @@ function formatViewportRatio(width: number, height: number): string {
   return `${ratioWidth}:${ratioHeight}`;
 }
 
+function formatParseStage(stage: ParseProgressStage): string {
+  switch (stage) {
+    case 'header':
+      return 'header';
+    case 'vertices':
+      return 'vertices';
+    case 'indices':
+      return 'indices';
+    case 'validate':
+      return 'validate';
+    case 'done':
+      return 'done';
+    default:
+      return 'parse';
+  }
+}
+
 export function App(): JSX.Element {
   const ROTATION_Y_MIN = -180;
   const ROTATION_Y_MAX = 180;
@@ -117,6 +140,9 @@ export function App(): JSX.Element {
   const [result, setResult] = useState<ParseResult | null>(null);
   const [meshVisible, setMeshVisible] = useState<boolean>(false);
   const [statusNote, setStatusNote] = useState<string>('Select a mesh file to begin');
+  const [deferredSourceText, setDeferredSourceText] = useState<string | null>(null);
+  const [fileLoadStatus, setFileLoadStatus] = useState<FileLoadStatusMode>('idle');
+  const [fileLoadProgress, setFileLoadProgress] = useState<number>(0);
 
   const [projection, setProjection] = useState<ProjectionMode>('perspective');
   const [culling, setCulling] = useState<CullingMode>('back');
@@ -149,6 +175,9 @@ export function App(): JSX.Element {
   const [exportFormat, setExportFormat] = useState<ExportFormat>('obj');
   const [exportIndexMode, setExportIndexMode] = useState<GltfIndexMode>('indexed');
   const [parseMode, setParseMode] = useState<ParseMode>('manual');
+  const [parseStatus, setParseStatus] = useState<ParseStatusMode>('idle');
+  const [parseProgress, setParseProgress] = useState<number>(0);
+  const [parseProgressStage, setParseProgressStage] = useState<ParseProgressStage>('header');
   const [lastExportedKeys, setLastExportedKeys] = useState<{ vtx: string; obj: string; gltf: string }>({
     vtx: '',
     obj: '',
@@ -161,15 +190,19 @@ export function App(): JSX.Element {
   };
   const supportsFileHandleOpen = typeof capabilityWindow.showOpenFilePicker === 'function';
   const supportsFileHandleSaveAs = typeof capabilityWindow.showSaveFilePicker === 'function';
-  const canSaveToSameFile = Boolean(liveFileHandle && typeof liveFileHandle.createWritable === 'function');
+  const activeSourceText = deferredSourceText ?? editorText;
+  const isLargeSourceDeferred = deferredSourceText !== null;
+  const canSaveToSameFile = Boolean(
+    liveFileHandle && typeof liveFileHandle.createWritable === 'function' && !isLargeSourceDeferred
+  );
   const showVtxExport = !supportsFileHandleOpen;
-  const sourceFileDirty = Boolean(selectedFile && editorText !== fileBaselineText);
-  const structuredExportDirty = editorText !== lastParsedSource;
+  const sourceFileDirty = Boolean(selectedFile && !isLargeSourceDeferred && editorText !== fileBaselineText);
+  const structuredExportDirty = activeSourceText !== lastParsedSource;
   const exportDirty = {
-    vtx: editorText.length > 0 && lastExportedKeys.vtx !== editorText,
-    obj: editorText.length > 0 && (structuredExportDirty || lastExportedKeys.obj !== lastParsedSource),
+    vtx: activeSourceText.length > 0 && lastExportedKeys.vtx !== activeSourceText,
+    obj: activeSourceText.length > 0 && (structuredExportDirty || lastExportedKeys.obj !== lastParsedSource),
     gltf:
-      editorText.length > 0 &&
+      activeSourceText.length > 0 &&
       (structuredExportDirty || lastExportedKeys.gltf !== `${lastParsedSource}::${exportIndexMode}`)
   };
   const unsavedTargets: string[] = [];
@@ -194,7 +227,13 @@ export function App(): JSX.Element {
   const errorCount = useMemo(() => diagnostics.filter((item) => item.severity === 'error').length, [diagnostics]);
   const warningCount = diagnostics.length - errorCount;
   const statusIsError = statusNote.toLowerCase().includes('failed') || errorCount > 0;
+  const isParsing = parseStatus === 'active';
+  const isReadingFile = fileLoadStatus === 'reading';
   const viewportColumnRef = useRef<HTMLDivElement | null>(null);
+  const parseWorkerRef = useRef<Worker | null>(null);
+  const parseRequestIdRef = useRef(0);
+  const fileReaderRef = useRef<FileReader | null>(null);
+  const loadRequestIdRef = useRef(0);
 
   const renderedViewportWidth = useMemo(() => {
     const available = viewportColumnWidth > 0 ? viewportColumnWidth : width;
@@ -251,8 +290,7 @@ export function App(): JSX.Element {
     setViewportRatioError(null);
   }, [height, viewportRatioLocked, width]);
 
-  const applyParse = useCallback((source: string, action: 'load' | 'reload' | 'parse'): void => {
-    const parsed = parseMesh(source);
+  const applyParsedResult = useCallback((parsed: ParseResult, source: string, action: ParseAction): void => {
     const parsedHasVertexColor = meshSupportsVertexColor(parsed);
     const parsedHasNormals = meshSupportsNormals(parsed);
     const preferredColorMode = getPreferredColorMode(parsedHasVertexColor, parsedHasNormals);
@@ -292,8 +330,165 @@ export function App(): JSX.Element {
     }
   }, []);
 
+  const clearActiveWorker = useCallback(() => {
+    if (parseWorkerRef.current) {
+      parseWorkerRef.current.terminate();
+      parseWorkerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearActiveWorker();
+      const reader = fileReaderRef.current;
+      if (reader && reader.readyState === FileReader.LOADING) {
+        reader.abort();
+      }
+      fileReaderRef.current = null;
+    };
+  }, [clearActiveWorker]);
+
+  const parseSource = useCallback(
+    async (source: string, action: ParseAction): Promise<void> => {
+      const runSyncParse = (): void => {
+        try {
+          const parsed = parseMesh(source, {
+            onProgress: (progress) => {
+              if (parseRequestIdRef.current !== requestId) {
+                return;
+              }
+              setParseProgress(progress.percent);
+              setParseProgressStage(progress.stage);
+            }
+          });
+          if (parseRequestIdRef.current !== requestId) {
+            return;
+          }
+          applyParsedResult(parsed, source, action);
+        } catch {
+          if (parseRequestIdRef.current === requestId) {
+            setStatusNote('Parse failed.');
+          }
+        } finally {
+          if (parseRequestIdRef.current === requestId) {
+            setParseStatus('idle');
+            setParseProgress(0);
+          }
+        }
+      };
+
+      parseRequestIdRef.current += 1;
+      const requestId = parseRequestIdRef.current;
+      clearActiveWorker();
+      setParseStatus('active');
+      setParseProgress(0);
+      setParseProgressStage('header');
+      if (action === 'load') {
+        setStatusNote('Parsing loaded file...');
+      } else if (action === 'reload') {
+        setStatusNote('Parsing reloaded file...');
+      } else {
+        setStatusNote('Parsing editor text...');
+      }
+
+      if (typeof Worker === 'undefined') {
+        runSyncParse();
+        return;
+      }
+
+      try {
+        await new Promise<void>((resolve) => {
+          const worker = new Worker(new URL('./core/parser/parseMesh.worker.ts', import.meta.url), { type: 'module' });
+          parseWorkerRef.current = worker;
+
+          const finalize = () => {
+            if (parseWorkerRef.current === worker) {
+              parseWorkerRef.current = null;
+            }
+            worker.terminate();
+            if (parseRequestIdRef.current === requestId) {
+              setParseStatus('idle');
+              setParseProgress(0);
+            }
+            resolve();
+          };
+
+          worker.onmessage = (event: MessageEvent<ParseWorkerMessage>) => {
+            const message = event.data;
+            if (!message || message.requestId !== requestId) {
+              return;
+            }
+
+            if (message.type === 'progress') {
+              setParseProgress(message.progress.percent);
+              setParseProgressStage(message.progress.stage);
+              return;
+            }
+
+            if (message.type === 'result') {
+              applyParsedResult(message.result, message.source, message.action);
+              finalize();
+              return;
+            }
+
+            setStatusNote(`Parse failed: ${message.message}`);
+            finalize();
+          };
+
+          worker.onerror = () => {
+            if (parseRequestIdRef.current === requestId) {
+              setStatusNote('Parse failed.');
+            }
+            finalize();
+          };
+
+          const request: ParseWorkerRequest = {
+            type: 'parse',
+            requestId,
+            source,
+            action
+          };
+          worker.postMessage(request);
+        });
+      } catch {
+        runSyncParse();
+      }
+    },
+    [applyParsedResult, clearActiveWorker]
+  );
+
+  function handleCancelParse(): void {
+    if (!isParsing) {
+      return;
+    }
+    parseRequestIdRef.current += 1;
+    clearActiveWorker();
+    setParseStatus('idle');
+    setParseProgress(0);
+    setStatusNote('Parse canceled.');
+  }
+
+  function handleCancelFileLoad(): void {
+    if (!isReadingFile) {
+      return;
+    }
+    loadRequestIdRef.current += 1;
+    const reader = fileReaderRef.current;
+    fileReaderRef.current = null;
+    if (reader && reader.readyState === FileReader.LOADING) {
+      reader.abort();
+    }
+    setFileLoadStatus('idle');
+    setFileLoadProgress(0);
+    setStatusNote('File load canceled.');
+  }
+
   useEffect(() => {
     if (parseMode !== 'auto') {
+      return;
+    }
+
+    if (isLargeSourceDeferred) {
       return;
     }
 
@@ -302,49 +497,105 @@ export function App(): JSX.Element {
     }
 
     const timer = window.setTimeout(() => {
-      applyParse(editorText, 'parse');
+      void parseSource(editorText, 'parse');
     }, 250);
 
     return () => window.clearTimeout(timer);
-  }, [applyParse, editorText, lastParsedSource, parseMode]);
+  }, [editorText, isLargeSourceDeferred, lastParsedSource, parseMode, parseSource]);
 
-  function readFileWithFileReader(file: File): Promise<string> {
+  function readFileWithFileReader(file: File, requestId: number): Promise<string> {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
+      fileReaderRef.current = reader;
+      setFileLoadStatus('reading');
+      setFileLoadProgress(0);
+      setStatusNote(`Reading ${file.name}...`);
+
+      function clearReader(): void {
+        if (fileReaderRef.current === reader) {
+          fileReaderRef.current = null;
+        }
+      }
+
       reader.onload = () => resolve(String(reader.result ?? ''));
       reader.onerror = () => reject(new Error('FileReader failed'));
+      reader.onabort = () => reject(new DOMException('File read aborted', 'AbortError'));
+      reader.onprogress = (event) => {
+        if (!event.lengthComputable || loadRequestIdRef.current !== requestId) {
+          return;
+        }
+        const percent = Math.max(0, Math.min(100, Math.round((event.loaded / event.total) * 100)));
+        setFileLoadProgress(percent);
+      };
+      reader.onloadend = () => {
+        clearReader();
+      };
       reader.readAsText(file);
     });
   }
 
-  async function readFileAsText(file: File): Promise<string> {
-    if (typeof file.text === 'function') {
-      try {
-        return await file.text();
-      } catch {
-        return readFileWithFileReader(file);
-      }
+  async function readFileAsText(file: File, requestId: number): Promise<string> {
+    if (typeof FileReader !== 'undefined') {
+      return readFileWithFileReader(file, requestId);
     }
 
-    return readFileWithFileReader(file);
+    if (typeof file.text === 'function') {
+      setFileLoadStatus('reading');
+      setFileLoadProgress(0);
+      setStatusNote(`Reading ${file.name}...`);
+      const text = await file.text();
+      if (loadRequestIdRef.current === requestId) {
+        setFileLoadProgress(100);
+      }
+      return text;
+    }
+
+    throw new Error('No file reader available');
   }
 
   async function handleFileSelection(file: File, handle: LiveFileHandle | null = null): Promise<void> {
+    loadRequestIdRef.current += 1;
+    const requestId = loadRequestIdRef.current;
+
     try {
-      const text = await readFileAsText(file);
+      const text = await readFileAsText(file, requestId);
+      if (loadRequestIdRef.current !== requestId) {
+        return;
+      }
+
+      setFileLoadProgress(100);
+      setFileLoadStatus('idle');
+      const shouldDeferEditor = text.length > LARGE_EDITOR_TEXT_THRESHOLD;
       setSelectedFile(file);
       setLiveFileHandle(handle);
       setSelectedFileName(file.name);
-      setEditorText(text);
-      setFileBaselineText(text);
+      setDeferredSourceText(shouldDeferEditor ? text : null);
+      setEditorText(shouldDeferEditor ? '' : text);
+      setFileBaselineText(shouldDeferEditor ? '' : text);
       setLastExportedKeys({ vtx: '', obj: '', gltf: '' });
-      applyParse(text, 'load');
-    } catch {
+      if (shouldDeferEditor) {
+        setStatusNote('Large file loaded in responsive mode. Click "Load Full Editor" only if you need to edit text.');
+      }
+      await parseSource(text, 'load');
+      if (loadRequestIdRef.current === requestId) {
+        setFileLoadProgress(0);
+      }
+    } catch (error) {
+      setFileLoadStatus('idle');
+      setFileLoadProgress(0);
+      if (loadRequestIdRef.current !== requestId) {
+        return;
+      }
+      if (error instanceof DOMException && error.name === 'AbortError') {
+        setStatusNote('File load canceled.');
+        return;
+      }
       setSelectedFile(null);
       setLiveFileHandle(null);
       setSelectedFileName('No file selected');
       setResult(null);
       setMeshVisible(false);
+      setDeferredSourceText(null);
       setEditorText('');
       setFileBaselineText('');
       setLastParsedSource('');
@@ -390,7 +641,7 @@ export function App(): JSX.Element {
       return;
     }
 
-    if (editorText !== fileBaselineText) {
+    if (!isLargeSourceDeferred && editorText !== fileBaselineText) {
       const shouldDiscard = window.confirm(
         'You have unsaved editor changes. Reload will discard them and load the latest file from disk. Continue?'
       );
@@ -399,15 +650,37 @@ export function App(): JSX.Element {
       }
     }
 
+    loadRequestIdRef.current += 1;
+    const requestId = loadRequestIdRef.current;
+
     try {
       const latestFile = await liveFileHandle.getFile();
-      const latestText = await readFileAsText(latestFile);
+      const latestText = await readFileAsText(latestFile, requestId);
+      if (loadRequestIdRef.current !== requestId) {
+        return;
+      }
+      setFileLoadProgress(100);
+      setFileLoadStatus('idle');
+      const shouldDeferEditor = latestText.length > LARGE_EDITOR_TEXT_THRESHOLD;
       setSelectedFile(latestFile);
       setSelectedFileName(latestFile.name);
-      setEditorText(latestText);
-      setFileBaselineText(latestText);
-      applyParse(latestText, 'reload');
-    } catch {
+      setDeferredSourceText(shouldDeferEditor ? latestText : null);
+      setEditorText(shouldDeferEditor ? '' : latestText);
+      setFileBaselineText(shouldDeferEditor ? '' : latestText);
+      await parseSource(latestText, 'reload');
+      if (loadRequestIdRef.current === requestId) {
+        setFileLoadProgress(0);
+      }
+    } catch (error) {
+      setFileLoadStatus('idle');
+      setFileLoadProgress(0);
+      if (loadRequestIdRef.current !== requestId) {
+        return;
+      }
+      if (error instanceof DOMException && error.name === 'AbortError') {
+        setStatusNote('File load canceled.');
+        return;
+      }
       setMeshVisible(false);
       setStatusNote('Reload failed. Mesh cleared.');
     }
@@ -416,6 +689,11 @@ export function App(): JSX.Element {
   async function handleSaveToSameFile(): Promise<void> {
     if (!liveFileHandle || typeof liveFileHandle.createWritable !== 'function') {
       setStatusNote('Save to same file is unavailable in this browser.');
+      return;
+    }
+
+    if (isLargeSourceDeferred) {
+      setStatusNote('Save is disabled while large-file editor mode is deferred.');
       return;
     }
 
@@ -444,6 +722,11 @@ export function App(): JSX.Element {
       return;
     }
 
+    if (isLargeSourceDeferred) {
+      setStatusNote('Save As is disabled while large-file editor mode is deferred.');
+      return;
+    }
+
     try {
       const handle = await capabilityWindow.showSaveFilePicker!();
       if (!handle || typeof handle.createWritable !== 'function') {
@@ -468,7 +751,7 @@ export function App(): JSX.Element {
   }
 
   function handleParseEditor(): void {
-    if (editorText.trim().length === 0) {
+    if (activeSourceText.trim().length === 0) {
       setResult(null);
       setMeshVisible(false);
       setLastParsedSource('');
@@ -476,10 +759,10 @@ export function App(): JSX.Element {
       setStatusNote('Editor is empty. Mesh cleared.');
       return;
     }
-    applyParse(editorText, 'parse');
+    void parseSource(activeSourceText, 'parse');
   }
 
-  const canExport = exportFormat === 'vtx' ? editorText.length > 0 : meshVisible && Boolean(result);
+  const canExport = !isReadingFile && (exportFormat === 'vtx' ? activeSourceText.length > 0 : meshVisible && Boolean(result));
 
   function getBaseDownloadName(): string {
     if (!selectedFile || selectedFileName === 'No file selected') {
@@ -496,7 +779,7 @@ export function App(): JSX.Element {
     const baseName = getBaseDownloadName();
     if (exportFormat === 'vtx') {
       return {
-        text: editorText,
+        text: activeSourceText,
         mimeType: 'text/plain;charset=utf-8',
         downloadName: `${baseName}.vtx`,
         label: 'VTX'
@@ -543,7 +826,7 @@ export function App(): JSX.Element {
     navigator.clipboard.writeText(payload.text).then(
       () => {
         if (exportFormat === 'vtx') {
-          setLastExportedKeys((prev) => ({ ...prev, vtx: editorText }));
+          setLastExportedKeys((prev) => ({ ...prev, vtx: activeSourceText }));
         } else if (exportFormat === 'obj') {
           setLastExportedKeys((prev) => ({ ...prev, obj: lastParsedSource }));
         } else {
@@ -587,7 +870,7 @@ export function App(): JSX.Element {
       link.remove();
       URL.revokeObjectURL(objectUrl);
       if (exportFormat === 'vtx') {
-        setLastExportedKeys((prev) => ({ ...prev, vtx: editorText }));
+        setLastExportedKeys((prev) => ({ ...prev, vtx: activeSourceText }));
       } else if (exportFormat === 'obj') {
         setLastExportedKeys((prev) => ({ ...prev, obj: lastParsedSource }));
       } else {
@@ -781,6 +1064,16 @@ export function App(): JSX.Element {
     setSolidColorPreset(findSolidColorPreset(normalized));
   }
 
+  function handleLoadFullEditor(): void {
+    if (!deferredSourceText) {
+      return;
+    }
+    setEditorText(deferredSourceText);
+    setFileBaselineText(deferredSourceText);
+    setDeferredSourceText(null);
+    setStatusNote('Loaded full text into editor.');
+  }
+
   return (
     <main className="mx-auto grid min-h-screen w-full max-w-7xl gap-6 px-4 py-6 lg:grid-cols-12 lg:px-6">
       <Card className="lg:col-span-5">
@@ -793,7 +1086,12 @@ export function App(): JSX.Element {
           <div className="space-y-2">
             <Label htmlFor="mesh-file">Mesh File</Label>
             {supportsFileHandleOpen ? (
-              <Button variant="outline" size="sm" onClick={() => void handleOpenLiveFile()}>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void handleOpenLiveFile()}
+                disabled={isReadingFile || isParsing}
+              >
                 Open File
               </Button>
             ) : (
@@ -801,6 +1099,7 @@ export function App(): JSX.Element {
                 id="mesh-file"
                 type="file"
                 accept=".vtx,.txt,.mesh,text/plain"
+                disabled={isReadingFile || isParsing}
                 onChange={(event) => {
                   void handleFileInputChange(event);
                 }}
@@ -816,17 +1115,21 @@ export function App(): JSX.Element {
 
           <div className="flex flex-wrap gap-2">
             {supportsFileHandleOpen ? (
-              <Button variant="outline" onClick={() => void handleReload()} disabled={!liveFileHandle}>
+              <Button variant="outline" onClick={() => void handleReload()} disabled={!liveFileHandle || isReadingFile}>
                 Reload
               </Button>
             ) : null}
             {canSaveToSameFile ? (
-              <Button variant="outline" onClick={() => void handleSaveToSameFile()}>
+              <Button variant="outline" onClick={() => void handleSaveToSameFile()} disabled={isReadingFile}>
                 Save {sourceFileDirty ? <span className="text-red-600">●</span> : null}
               </Button>
             ) : null}
             {supportsFileHandleSaveAs ? (
-              <Button variant="outline" onClick={() => void handleSaveAsNewFile()}>
+              <Button
+                variant="outline"
+                onClick={() => void handleSaveAsNewFile()}
+                disabled={isLargeSourceDeferred || isReadingFile}
+              >
                 Save As {sourceFileDirty ? <span className="text-red-600">●</span> : null}
               </Button>
             ) : null}
@@ -845,9 +1148,19 @@ export function App(): JSX.Element {
                 <SelectItem value="auto">auto-parse</SelectItem>
               </SelectContent>
             </Select>
-            <Button variant="outline" onClick={handleParseEditor} disabled={parseMode === 'auto'}>
+            <Button variant="outline" onClick={handleParseEditor} disabled={parseMode === 'auto' || isParsing || isReadingFile}>
               Parse
             </Button>
+            {isReadingFile ? (
+              <Button variant="outline" onClick={handleCancelFileLoad}>
+                Cancel Load
+              </Button>
+            ) : null}
+            {isParsing ? (
+              <Button variant="outline" onClick={handleCancelParse}>
+                Cancel Parse
+              </Button>
+            ) : null}
           </div>
 
           <div className="flex flex-wrap items-end gap-2">
@@ -921,12 +1234,26 @@ export function App(): JSX.Element {
 
           <div className="space-y-2">
             <Label htmlFor="mesh-preview">Editor</Label>
-            <Textarea
-              id="mesh-preview"
-              className="h-56 resize-none font-mono leading-6"
-              value={editorText}
-              onChange={(event) => setEditorText(event.target.value)}
-            />
+            {isLargeSourceDeferred ? (
+              <Alert>
+                <AlertTitle>Large File Mode</AlertTitle>
+                <AlertDescription className="mt-2 space-y-2">
+                  <p>
+                    Editor text is deferred to keep UI responsive. Parsing/export uses the loaded source text.
+                  </p>
+                  <Button variant="outline" size="sm" onClick={handleLoadFullEditor}>
+                    Load Full Editor
+                  </Button>
+                </AlertDescription>
+              </Alert>
+            ) : (
+              <Textarea
+                id="mesh-preview"
+                className="h-56 resize-none font-mono leading-6"
+                value={editorText}
+                onChange={(event) => setEditorText(event.target.value)}
+              />
+            )}
           </div>
 
           <Separator />
@@ -1258,6 +1585,12 @@ export function App(): JSX.Element {
             <AlertDescription className="mt-2 flex flex-wrap gap-2">
               <Badge variant={errorCount > 0 ? 'destructive' : 'secondary'}>Errors: {errorCount}</Badge>
               <Badge variant={warningCount > 0 ? 'outline' : 'secondary'}>Warnings: {warningCount}</Badge>
+              {isReadingFile ? <Badge variant="outline">Reading: {fileLoadProgress}%</Badge> : null}
+              {isParsing ? (
+                <Badge variant="outline">
+                  Parsing: {parseProgress}% ({formatParseStage(parseProgressStage)})
+                </Badge>
+              ) : null}
               <Badge variant="outline">File: {selectedFileName}</Badge>
               <Badge variant={unsavedTargets.length > 0 ? 'destructive' : 'secondary'}>Unsaved changes: {unsavedSummary}</Badge>
             </AlertDescription>

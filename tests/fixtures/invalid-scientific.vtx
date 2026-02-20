@@ -1,0 +1,9 @@
+# @fixture: invalid-scientific
+# @category: invalid-numeric
+# @expected: parse error
+# @primary_diagnostic: VTX-PARSE-003
+!format vertex-ascii 1.0
+!attribute vertex3
+!primitive points
+!end_header
+1e-3 0 0

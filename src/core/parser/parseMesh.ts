@@ -3,6 +3,29 @@ import type { AttributeDefinition, Diagnostic, MeshData, ParseResult, PrimitiveM
 import { parseNumericToken } from './number';
 import { validateMesh } from '../validator/validateMesh';
 
+export type ParseProgressStage = 'header' | 'vertices' | 'indices' | 'validate' | 'done';
+
+export interface ParseProgress {
+  stage: ParseProgressStage;
+  percent: number;
+  line: number;
+}
+
+export interface ParseMeshOptions {
+  onProgress?: (progress: ParseProgress) => void;
+  shouldCancel?: () => boolean;
+}
+
+export class ParseCancelledError extends Error {
+  line: number;
+
+  constructor(line: number) {
+    super(`Parse canceled at line ${line}`);
+    this.name = 'ParseCancelledError';
+    this.line = line;
+  }
+}
+
 const KNOWN_DIRECTIVES = new Set([
   '!format',
   '!attribute',
@@ -68,11 +91,33 @@ function parseAttribute(raw: string): AttributeDefinition | null {
   };
 }
 
-export function parseMesh(text: string): ParseResult {
+export function parseMesh(text: string, options: ParseMeshOptions = {}): ParseResult {
   const diagnostics: Diagnostic[] = [];
   const normalized = text.replace(/^\uFEFF/, '');
   const rawLines = normalized.split(/\r?\n/);
   const lines = rawLines.map(stripComment);
+  const totalLines = Math.max(lines.length, 1);
+  let latestPercent = -1;
+
+  function ensureNotCancelled(line: number): void {
+    if (options.shouldCancel?.()) {
+      throw new ParseCancelledError(line);
+    }
+  }
+
+  function emitProgress(stage: ParseProgressStage, percentRaw: number, line: number): void {
+    if (!options.onProgress) {
+      return;
+    }
+    const percent = Math.max(0, Math.min(100, Math.round(percentRaw)));
+    if (percent === latestPercent && stage !== 'done') {
+      return;
+    }
+    latestPercent = percent;
+    options.onProgress({ stage, percent, line });
+  }
+
+  emitProgress('header', 0, 1);
 
   const attributes: AttributeDefinition[] = [];
   const directivesSeen = new Set<string>();
@@ -89,6 +134,7 @@ export function parseMesh(text: string): ParseResult {
 
   let firstNonCommentLine = -1;
   for (let i = 0; i < lines.length; i += 1) {
+    ensureNotCancelled(i + 1);
     if (lines[i].trim().length > 0) {
       firstNonCommentLine = i + 1;
       break;
@@ -110,6 +156,8 @@ export function parseMesh(text: string): ParseResult {
 
   for (let i = 0; i < lines.length; i += 1) {
     const lineNumber = i + 1;
+    ensureNotCancelled(lineNumber);
+    emitProgress('header', (lineNumber / totalLines) * 30, lineNumber);
     const trimmed = lines[i].trim();
     if (trimmed.length === 0) {
       continue;
@@ -250,6 +298,8 @@ export function parseMesh(text: string): ParseResult {
   let i = headerEnd + 1;
   for (; i < lines.length; i += 1) {
     const lineNumber = i + 1;
+    ensureNotCancelled(lineNumber);
+    emitProgress('vertices', 30 + (lineNumber / totalLines) * 40, lineNumber);
     const trimmed = lines[i].trim();
 
     if (trimmed === '!indices') {
@@ -310,6 +360,9 @@ export function parseMesh(text: string): ParseResult {
 
   if (!hasIndices) {
     for (; i < lines.length; i += 1) {
+      const lineNumber = i + 1;
+      ensureNotCancelled(lineNumber);
+      emitProgress('indices', 70 + (lineNumber / totalLines) * 20, lineNumber);
       const trimmed = lines[i].trim();
       if (trimmed.length === 0) {
         continue;
@@ -333,6 +386,8 @@ export function parseMesh(text: string): ParseResult {
 
   for (; hasIndices && i < lines.length; i += 1) {
     const lineNumber = i + 1;
+    ensureNotCancelled(lineNumber);
+    emitProgress('indices', 70 + (lineNumber / totalLines) * 20, lineNumber);
     const trimmed = lines[i].trim();
 
     if (trimmed.length === 0) {
@@ -384,6 +439,9 @@ export function parseMesh(text: string): ParseResult {
     source: text
   };
 
+  ensureNotCancelled(lines.length);
+  emitProgress('validate', 90, Math.max(1, lines.length));
+
   validateMesh(
     mesh,
     diagnostics,
@@ -392,6 +450,7 @@ export function parseMesh(text: string): ParseResult {
   );
 
   diagnostics.sort((a, b) => a.line - b.line || a.code.localeCompare(b.code));
+  emitProgress('done', 100, Math.max(1, lines.length));
 
   return { mesh, diagnostics };
 }

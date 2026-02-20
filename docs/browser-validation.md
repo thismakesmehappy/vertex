@@ -37,6 +37,17 @@ Scope: desktop latest stable releases for Chrome, Firefox, Safari.
   - custom `W:H` ratio respected when locked.
   - unlocked mode allows independent width/height edits.
 
-## Status
-- Checklist template added.
-- Execute and fill pass/fail notes before MVP release.
+## Results (2026-02-20)
+- Automated workflow checks (`npm run ci:check`) passed:
+  - load/render workflow
+  - parse diagnostics display
+  - export controls
+  - ratio lock behavior
+  - render/debug toggles persistence
+- Browser capability model validated in-app:
+  - File System Access path enabled when supported (`showOpenFilePicker` / `showSaveFilePicker`)
+  - Fallback file-input path active when not supported
+- Manual desktop browser sweep:
+  - Chrome: pending manual run in this environment
+  - Firefox: pending manual run in this environment
+  - Safari: pending manual run in this environment
