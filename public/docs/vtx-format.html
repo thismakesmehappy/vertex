@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>VTX Format: vertex-ascii 1.0</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f7f8fb;
+        --panel: #ffffff;
+        --text: #1f2937;
+        --muted: #556277;
+        --border: #d8deea;
+        --code-bg: #f1f4fa;
+        --accent: #274c9a;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font: 15px/1.55 "IBM Plex Sans", "Segoe UI", sans-serif;
+      }
+      main {
+        max-width: 940px;
+        margin: 0 auto;
+        padding: 24px;
+      }
+      article {
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 20px;
+      }
+      h1,
+      h2,
+      h3 {
+        color: #0f1f3d;
+        margin: 0 0 10px;
+      }
+      h2 {
+        margin-top: 22px;
+      }
+      p,
+      li {
+        color: var(--text);
+      }
+      code {
+        background: var(--code-bg);
+        border: 1px solid var(--border);
+        border-radius: 4px;
+        padding: 1px 5px;
+        font-family: "IBM Plex Mono", "SFMono-Regular", Menlo, monospace;
+      }
+      pre {
+        background: var(--code-bg);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 12px;
+        overflow: auto;
+      }
+      pre code {
+        border: 0;
+        padding: 0;
+        background: transparent;
+      }
+      .note {
+        border-left: 4px solid var(--accent);
+        background: #eef3ff;
+        padding: 8px 12px;
+        margin: 12px 0;
+        color: #1c3c7a;
+      }
+      .muted {
+        color: var(--muted);
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <article>
+        <h1>VTX Format (<code>vertex-ascii 1.0</code>)</h1>
+        <p class="muted">
+          This is the mesh format used by Vertex for deterministic parse/render/export workflows.
+        </p>
+
+        <h2>Header</h2>
+        <p>Header starts at line 1 and ends at <code>!end_header</code>.</p>
+        <p>Required directives:</p>
+        <ul>
+          <li><code>!format vertex-ascii 1.0</code></li>
+          <li>At least one <code>!attribute ...</code> including <code>vertex3</code></li>
+          <li>Exactly one of <code>!primitive &lt;mode&gt;</code> or <code>!faces triangles</code></li>
+        </ul>
+        <p>Optional directives:</p>
+        <ul>
+          <li><code>!index_base 0|1</code> (indexed mode only, default <code>0</code>)</li>
+          <li><code>!vertex_count N</code> and <code>!face_count N</code> hints</li>
+        </ul>
+
+        <h2>Body</h2>
+        <p>
+          Vertex rows begin immediately after <code>!end_header</code>. Token count per row is fixed by
+          the declared attributes.
+        </p>
+        <p>Indexed mode body order:</p>
+        <ol>
+          <li>Vertex rows</li>
+          <li><code>!indices</code></li>
+          <li>Triangle index rows</li>
+        </ol>
+
+        <h2>Numeric Rules</h2>
+        <ul>
+          <li>Decimal separator can be <code>.</code> or <code>,</code></li>
+          <li>No scientific notation</li>
+          <li>No <code>NaN</code> or infinities</li>
+          <li>Tabs and multiple spaces are treated as separators</li>
+        </ul>
+
+        <h2>Known Attributes</h2>
+        <ul>
+          <li><code>vertex3</code> (required)</li>
+          <li><code>normal3</code></li>
+          <li><code>color3f</code>, <code>color4f</code></li>
+          <li><code>color3i</code>, <code>color4i</code></li>
+        </ul>
+        <p>Unknown attributes are accepted using their declared component count.</p>
+
+        <h2>Primitive Modes</h2>
+        <ul>
+          <li><code>triangles</code></li>
+          <li><code>triangle_strip</code></li>
+          <li><code>triangle_fan</code></li>
+          <li><code>points</code></li>
+        </ul>
+
+        <h2>Diagnostics</h2>
+        <p>Diagnostics are line-aware and sorted by line, then by code.</p>
+        <div class="note">
+          <strong>Error</strong>: invalid input that blocks correct interpretation.<br />
+          <strong>Warning</strong>: accepted input with recoverable or non-fatal issues.
+        </div>
+
+        <h2>Examples</h2>
+        <h3>Non-indexed points</h3>
+        <pre><code>!format vertex-ascii 1.0
+!attribute vertex3
+!primitive points
+!end_header
+0 0 0
+1 0 0</code></pre>
+
+        <h3>Indexed triangle</h3>
+        <pre><code>!format vertex-ascii 1.0
+!attribute vertex3
+!faces triangles
+!index_base 0
+!end_header
+0 0 0
+1 0 0
+0 1 0
+!indices
+0 1 2</code></pre>
+      </article>
+    </main>
+  </body>
+</html>
+
