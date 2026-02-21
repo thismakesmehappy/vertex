@@ -117,3 +117,86 @@ Deliverables:
 - Complete browser-side first-render timing measurements and record them in `docs/performance-validation.md`.
 - Execute manual browser validation (Chrome/Firefox/Safari) and record pass/fail notes in `docs/browser-validation.md`.
 - Post-MVP: design editor-side mapping for viewport debug labels (`vN`/`fN`) with explicit source-row indicators.
+- Post-MVP: additional format imports (`PLY`, `STL`, `OFF`) remain deferred by priority.
+
+## Post-MVP Roadmap (Requested 2026-02-20)
+Status: IN PROGRESS
+
+## Execution Run (2026-02-20)
+Status: IMPLEMENTED (except explicitly deferred items)
+- [x] Add multi-format input pipeline (`Auto`/`VTX`/`OBJ`/`glTF`) for file load + editor parse.
+- [x] Implement OBJ importer (geometry-focused) into internal mesh model.
+- [x] Implement glTF (`.gltf`) importer (geometry-focused), with diagnostics for ignored non-geometry data.
+- [x] Add source-format indicator and parser mode selector in UI.
+- [x] Add in-editor format conversion action (`Convert Editor To`) with data-loss warning prompts.
+- [x] Keep flat shading as startup default only.
+- [x] Add gesture/keyboard camera interaction (drag + arrow keys + double-click zoom in/out with Cmd/Ctrl modifier).
+- [x] Remove deprecated controls (`Fit to mesh`, manual canvas-size controls).
+- [x] Refactor to compact three-region UI (left fixed sidebar, right collapsible options sidebar, expanded viewport center).
+- [x] Move rotation/camera controls to canvas overlays.
+- [x] Convert status/diagnostics to floating collapsible panel with header indicators (dirty/warning/error).
+- [x] Keep UI components shadcn-first; request new installs only if missing.
+- [x] Publish VTX docs as Markdown + static HTML and link from app UI.
+- [ ] Expand additional mesh imports (`PLY`, `STL`, `OFF`) (deferred by priority).
+- [x] Update docs after implementation with completed scope and deferred items.
+
+Delivered artifacts in this run:
+- Multi-format parser dispatch and source-format detection.
+- New importers: OBJ + glTF (`src/core/importers/obj.ts`, `src/core/importers/gltf.ts`).
+- New VTX exporter for conversion workflows (`src/core/exporters/vtx.ts`).
+- UI restructure with compact sidebars + central viewport interaction overlays.
+- Floating status/diagnostics panel with header indicators.
+- New tests for OBJ/glTF import plus updated integration coverage.
+- VTX format docs: `docs/vtx-format.md`, `docs/vtx-format.html`, `public/docs/vtx-format.html`.
+
+### Format Expansion
+- Add mesh input support for `.obj` and `.gltf` (geometry-focused import path).
+- Keep import scope geometry-first: positions/indices/normals/colors where present.
+- Parse but ignore non-geometry glTF content (materials/textures/animations/scene extras), with explicit informational diagnostics so user knows data was skipped.
+- Add a visible source-format indicator in UI status/header (example: `Source: VTX | OBJ | glTF`).
+- Use the internal parsed mesh model as canonical intermediate representation; exporters (OBJ/glTF/VTX) emit from that model rather than converting through VTX text.
+
+### Additional Formats (Lower Priority)
+- Expand imports with priority order: `PLY`, `STL`, `OFF`.
+- Keep these behind post-MVP milestones after OBJ/glTF import stabilization.
+
+### VTX Format Documentation
+- Publish authoritative VTX format spec with grammar, numeric rules, directives, examples, and compatibility/versioning policy.
+- Keep docs easy to access offline: maintain Markdown source plus generated static HTML page.
+- Link documentation from in-app UI help area.
+
+### Interaction Model Updates
+- Default shading on app startup: `flat`.
+- Keep file load/reload behavior independent from startup default unless explicitly reset by user.
+- Add gesture + keyboard camera controls: horizontal drag or arrow keys (`Left`/`Right`) rotate Y.
+- Add gesture + keyboard camera controls: vertical drag or arrow keys (`Up`/`Down`) rotate X.
+- Add gesture + keyboard camera controls: double-click zooms in.
+- Add gesture + keyboard camera controls: `Cmd` (macOS) or `Ctrl` (Windows/Linux) + double-click zooms out.
+- Rotation semantics: Y rotation wraps continuously and displayed value stays wrapped (for example, `-190` shown as `170` equivalent).
+- Rotation semantics: X rotation remains clamped to `[-90, 90]` for all input methods.
+
+### Deprecations
+- Remove `Fit to mesh` control (camera already fits on parse/update path).
+- Remove manual canvas size controls.
+- Keep viewport responsive by filling available center area and recomputing camera aspect/projection on resize.
+
+### UI Restructure
+- Left fixed compact sidebar includes title/app identity, file actions (open/reload/save/save as), export controls, and editor panel.
+- Right collapsible sidebar contains projection/culling/handedness/winding/shading/color/debug toggles.
+- Center viewport area expands to remaining space and remains mesh-fit.
+- Move rotation/camera controls into canvas overlays: X rotation below mesh (horizontal), Y rotation left of mesh (vertical), camera radius right of mesh (vertical).
+- Status/diagnostics become floating panel, collapsed by default.
+- No auto-open on warnings/errors.
+- Add always-visible header indicators for dirty/unsaved state, warning presence, and error presence.
+- Debug controls may live in right sidebar or clearly labeled floating panel.
+
+### UI Component Policy
+- Use shadcn components for all applicable UI elements by default.
+- If a needed component is missing from local install, request explicit user run of `npx shadcn@latest add ...` before implementing that UI portion.
+
+### Outstanding From Design Conversations
+- Source format behavior for editor-only input (no file loaded): implement `Auto detect` with manual override (`Auto`, `VTX`, `OBJ`, `glTF`) and show `Unknown` when ambiguous.
+- Add in-editor conversion action (`Convert Editor To: VTX | OBJ | glTF`) separate from export/download.
+- Conversion UX must show explicit data-loss warnings when target format cannot represent all source data (for example, glTF extras/materials/textures/animations dropped in mesh-only conversions).
+- Keep overall UI density compact to maximize viewport area (tight spacing/padding, compact controls, secondary panels collapsed by default).
+- Internal model definition for future importer/exporter work: single canonical mesh representation (positions, optional indices, optional normals/colors, primitive, diagnostics/source metadata) used by viewer and all format serializers.
