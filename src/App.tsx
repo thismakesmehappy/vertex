@@ -1,4 +1,13 @@
-import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type ChangeEvent,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react';
 import { Alert, AlertDescription, AlertTitle } from './components/ui/alert';
 import { Badge } from './components/ui/badge';
 import { Button } from './components/ui/button';
@@ -8,11 +17,52 @@ import { Label } from './components/ui/label';
 import { ScrollArea } from './components/ui/scroll-area';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './components/ui/select';
 import { Separator } from './components/ui/separator';
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarHeader,
+  SidebarProvider,
+  SidebarSeparator,
+  SidebarTrigger,
+  useSidebar
+} from './components/ui/sidebar';
+import { ToggleGroup, ToggleGroupItem } from './components/ui/toggle-group';
 import { Textarea } from './components/ui/textarea';
+import { Tooltip, TooltipContent, TooltipTrigger } from './components/ui/tooltip';
+import type { LucideIcon } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowLeftRight,
+  ArrowRight,
+  Bug,
+  Circle,
+  CircleOff,
+  Droplets,
+  Eye,
+  Focus,
+  Grid3x3,
+  Palette,
+  Pipette,
+  RotateCcw,
+  RotateCw,
+  Scan,
+  Shield,
+  ShieldOff,
+  SlidersHorizontal,
+  Square,
+  Sun,
+  Triangle,
+  TriangleAlert,
+  ZoomIn,
+  ZoomOut
+} from 'lucide-react';
 import { exportGltf, type GltfIndexMode } from './core/exporters/gltf';
 import { exportObj } from './core/exporters/obj';
+import { exportVtx } from './core/exporters/vtx';
 import type { ParseResult } from './core/mesh/types';
 import { parseMesh, type ParseProgressStage } from './core/parser/parseMesh';
+import { parseByFormat } from './core/parser/parseByFormat';
+import { detectFormatFromText, resolveInputFormat, type MeshSourceFormat, type ParseInputFormat } from './core/parser/sourceFormat';
 import type { ParseAction, ParseWorkerMessage, ParseWorkerRequest } from './core/parser/workerProtocol';
 import { MeshViewport } from './viewer/MeshViewport';
 
@@ -33,9 +83,10 @@ type LiveFileHandle = {
   name: string;
   createWritable?: () => Promise<WritableHandle>;
 };
-
 type ParseStatusMode = 'idle' | 'active';
 type FileLoadStatusMode = 'idle' | 'reading';
+
+type ConvertTargetFormat = 'vtx' | 'obj' | 'gltf';
 
 const COLOR_ATTRIBUTE_NAMES = new Set(['color3f', 'color4f', 'color3i', 'color4i']);
 
@@ -47,7 +98,20 @@ const SOLID_COLOR_PRESETS = [
   { id: 'rose', label: 'rose', color: '#fb7185' }
 ] as const;
 
+const FORMAT_LABEL: Record<MeshSourceFormat, string> = {
+  unknown: 'Unknown',
+  vtx: 'VTX',
+  obj: 'OBJ',
+  gltf: 'glTF'
+};
+
 const LARGE_EDITOR_TEXT_THRESHOLD = 1_000_000;
+const ROTATION_X_MIN = -90;
+const ROTATION_X_MAX = 90;
+const CAMERA_RADIUS_MIN = 1;
+const CAMERA_RADIUS_MAX = 4;
+const ZOOM_PERCENT_STEP = 10;
+const KEYBOARD_ROTATION_STEP = 5;
 
 type SolidColorPresetId = (typeof SOLID_COLOR_PRESETS)[number]['id'] | 'custom';
 
@@ -75,36 +139,53 @@ function findSolidColorPreset(color: string): SolidColorPresetId {
   return match ? match.id : 'custom';
 }
 
-function parseViewportRatio(value: string): { width: number; height: number } | null {
-  const match = /^\s*(\d+)\s*:\s*(\d+)\s*$/.exec(value);
-  if (!match) {
-    return null;
+function wrapRotationY(value: number): number {
+  let wrapped = value;
+  while (wrapped > 180) {
+    wrapped -= 360;
   }
-
-  const width = Number(match[1]);
-  const height = Number(match[2]);
-  if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) {
-    return null;
+  while (wrapped < -180) {
+    wrapped += 360;
   }
-  return { width, height };
+  return Number(wrapped.toFixed(3));
 }
 
-function gcd(a: number, b: number): number {
-  let x = Math.abs(Math.trunc(a));
-  let y = Math.abs(Math.trunc(b));
-  while (y !== 0) {
-    const next = x % y;
-    x = y;
-    y = next;
-  }
-  return x || 1;
+function clampRotationX(value: number): number {
+  return Math.max(ROTATION_X_MIN, Math.min(ROTATION_X_MAX, value));
 }
 
-function formatViewportRatio(width: number, height: number): string {
-  const divisor = gcd(width, height);
-  const ratioWidth = Math.max(1, Math.round(width / divisor));
-  const ratioHeight = Math.max(1, Math.round(height / divisor));
-  return `${ratioWidth}:${ratioHeight}`;
+function clampCameraRadius(value: number): number {
+  return Math.max(CAMERA_RADIUS_MIN, Math.min(CAMERA_RADIUS_MAX, value));
+}
+
+function clampZoomPercent(value: number): number {
+  return Math.max((CAMERA_RADIUS_MIN / CAMERA_RADIUS_MAX) * 100, Math.min((CAMERA_RADIUS_MIN / CAMERA_RADIUS_MIN) * 100, value));
+}
+
+function radiusToZoomPercent(radius: number): number {
+  const safeRadius = clampCameraRadius(radius);
+  return clampZoomPercent((CAMERA_RADIUS_MIN / safeRadius) * 100);
+}
+
+function zoomPercentToRadius(percent: number): number {
+  const safePercent = clampZoomPercent(percent);
+  return clampCameraRadius((CAMERA_RADIUS_MIN * 100) / safePercent);
+}
+
+function formatRotationValue(value: number): string {
+  return Number(value.toFixed(3)).toString();
+}
+
+function truncateToTwoDecimals(value: number): number {
+  return Math.trunc(value * 100) / 100;
+}
+
+function formatCameraRadiusValue(value: number): string {
+  return truncateToTwoDecimals(value).toFixed(2);
+}
+
+function formatZoomPercentValue(value: number): string {
+  return Math.round(value).toString();
 }
 
 function formatParseStage(stage: ParseProgressStage): string {
@@ -124,13 +205,23 @@ function formatParseStage(stage: ParseProgressStage): string {
   }
 }
 
+function includesIgnoredDataWarnings(parsed: ParseResult): boolean {
+  return parsed.diagnostics.some(
+    (diag) => diag.severity === 'warning' && diag.message.toLowerCase().includes('ignored')
+  );
+}
+
+function SidebarOpenBridge(props: { onChange: (open: boolean) => void }): null {
+  const { open } = useSidebar();
+
+  useEffect(() => {
+    props.onChange(open);
+  }, [open, props.onChange]);
+
+  return null;
+}
+
 export function App(): JSX.Element {
-  const ROTATION_Y_MIN = -180;
-  const ROTATION_Y_MAX = 180;
-  const ROTATION_X_MIN = -90;
-  const ROTATION_X_MAX = 90;
-  const CAMERA_RADIUS_MIN = 1;
-  const CAMERA_RADIUS_MAX = 4;
   const [editorText, setEditorText] = useState('');
   const [fileBaselineText, setFileBaselineText] = useState('');
   const [lastParsedSource, setLastParsedSource] = useState('');
@@ -143,6 +234,9 @@ export function App(): JSX.Element {
   const [deferredSourceText, setDeferredSourceText] = useState<string | null>(null);
   const [fileLoadStatus, setFileLoadStatus] = useState<FileLoadStatusMode>('idle');
   const [fileLoadProgress, setFileLoadProgress] = useState<number>(0);
+  const [sourceFormat, setSourceFormat] = useState<MeshSourceFormat>('unknown');
+  const [inputFormatMode, setInputFormatMode] = useState<ParseInputFormat>('auto');
+  const [convertTargetFormat, setConvertTargetFormat] = useState<ConvertTargetFormat>('vtx');
 
   const [projection, setProjection] = useState<ProjectionMode>('perspective');
   const [culling, setCulling] = useState<CullingMode>('back');
@@ -157,21 +251,15 @@ export function App(): JSX.Element {
   const [debugShowFaceIndices, setDebugShowFaceIndices] = useState<boolean>(false);
   const [debugHighlightOrphans, setDebugHighlightOrphans] = useState<boolean>(false);
   const [debugHighlightDegenerates, setDebugHighlightDegenerates] = useState<boolean>(false);
+
   const [rotationX, setRotationX] = useState<number>(0);
   const [rotationY, setRotationY] = useState<number>(0);
+  const [rotationXInput, setRotationXInput] = useState<string>('0');
+  const [rotationYInput, setRotationYInput] = useState<string>('0');
   const [cameraRadiusScale, setCameraRadiusScale] = useState<number>(1);
-  const [cameraRadiusInput, setCameraRadiusInput] = useState<string>('1');
+  const [cameraRadiusInput, setCameraRadiusInput] = useState<string>(formatZoomPercentValue(radiusToZoomPercent(1)));
   const [cameraRadiusError, setCameraRadiusError] = useState<string | null>(null);
-  const [width, setWidth] = useState<number>(560);
-  const [height, setHeight] = useState<number>(560);
-  const [widthInput, setWidthInput] = useState<string>('560');
-  const [heightInput, setHeightInput] = useState<string>('560');
-  const [viewportRatioLocked, setViewportRatioLocked] = useState<boolean>(false);
-  const [viewportSizeError, setViewportSizeError] = useState<string | null>(null);
-  const [viewportRatioInput, setViewportRatioInput] = useState<string>('1:1');
-  const [viewportRatioError, setViewportRatioError] = useState<string | null>(null);
-  const [viewportColumnWidth, setViewportColumnWidth] = useState<number>(0);
-  const [fitRequestKey, setFitRequestKey] = useState<number>(0);
+
   const [exportFormat, setExportFormat] = useState<ExportFormat>('obj');
   const [exportIndexMode, setExportIndexMode] = useState<GltfIndexMode>('indexed');
   const [parseMode, setParseMode] = useState<ParseMode>('manual');
@@ -184,12 +272,17 @@ export function App(): JSX.Element {
     gltf: ''
   });
 
+  const [optionsPanelOpen, setOptionsPanelOpen] = useState<boolean>(true);
+  const [statusPanelOpen, setStatusPanelOpen] = useState<boolean>(false);
+
   const capabilityWindow = window as Window & {
     showOpenFilePicker?: () => Promise<LiveFileHandle[]>;
     showSaveFilePicker?: () => Promise<LiveFileHandle>;
   };
+
   const supportsFileHandleOpen = typeof capabilityWindow.showOpenFilePicker === 'function';
   const supportsFileHandleSaveAs = typeof capabilityWindow.showSaveFilePicker === 'function';
+
   const activeSourceText = deferredSourceText ?? editorText;
   const isLargeSourceDeferred = deferredSourceText !== null;
   const canSaveToSameFile = Boolean(
@@ -205,6 +298,17 @@ export function App(): JSX.Element {
       activeSourceText.length > 0 &&
       (structuredExportDirty || lastExportedKeys.gltf !== `${lastParsedSource}::${exportIndexMode}`)
   };
+
+  const diagnostics = result?.diagnostics ?? [];
+  const hasIndexedFaces = useMemo(() => Boolean(result?.mesh.indices.length), [result]);
+  const hasVertexColor = useMemo(() => meshSupportsVertexColor(result), [result]);
+  const hasNormals = useMemo(() => meshSupportsNormals(result), [result]);
+  const errorCount = useMemo(() => diagnostics.filter((item) => item.severity === 'error').length, [diagnostics]);
+  const warningCount = diagnostics.length - errorCount;
+  const statusIsError = statusNote.toLowerCase().includes('failed') || errorCount > 0;
+  const isParsing = parseStatus === 'active';
+  const isReadingFile = fileLoadStatus === 'reading';
+
   const unsavedTargets: string[] = [];
   if (sourceFileDirty) {
     unsavedTargets.push('source file');
@@ -220,32 +324,17 @@ export function App(): JSX.Element {
   }
   const unsavedSummary = unsavedTargets.length > 0 ? unsavedTargets.join(', ') : 'none';
 
-  const diagnostics = result?.diagnostics ?? [];
-  const hasIndexedFaces = useMemo(() => Boolean(result?.mesh.indices.length), [result]);
-  const hasVertexColor = useMemo(() => meshSupportsVertexColor(result), [result]);
-  const hasNormals = useMemo(() => meshSupportsNormals(result), [result]);
-  const errorCount = useMemo(() => diagnostics.filter((item) => item.severity === 'error').length, [diagnostics]);
-  const warningCount = diagnostics.length - errorCount;
-  const statusIsError = statusNote.toLowerCase().includes('failed') || errorCount > 0;
-  const isParsing = parseStatus === 'active';
-  const isReadingFile = fileLoadStatus === 'reading';
-  const viewportColumnRef = useRef<HTMLDivElement | null>(null);
   const parseWorkerRef = useRef<Worker | null>(null);
   const parseRequestIdRef = useRef(0);
   const fileReaderRef = useRef<FileReader | null>(null);
   const loadRequestIdRef = useRef(0);
-
-  const renderedViewportWidth = useMemo(() => {
-    const available = viewportColumnWidth > 0 ? viewportColumnWidth : width;
-    return Math.max(1, Math.min(width, Math.floor(available)));
-  }, [viewportColumnWidth, width]);
-
-  const renderedViewportHeight = useMemo(() => {
-    const scale = width > 0 ? renderedViewportWidth / width : 1;
-    return Math.max(1, Math.round(height * scale));
-  }, [height, renderedViewportWidth, width]);
-
-  const viewportIsClamped = renderedViewportWidth < width;
+  const solidColorInputRef = useRef<HTMLInputElement | null>(null);
+  const dragRef = useRef<{ active: boolean; pointerId: number | null; x: number; y: number }>({
+    active: false,
+    pointerId: null,
+    x: 0,
+    y: 0
+  });
 
   useEffect(() => {
     const preferredMode = getPreferredColorMode(hasVertexColor, hasNormals);
@@ -265,70 +354,12 @@ export function App(): JSX.Element {
   }, [debugShowFaceIndices, hasIndexedFaces]);
 
   useEffect(() => {
-    const node = viewportColumnRef.current;
-    if (!node) {
-      return;
-    }
-
-    const measure = () => setViewportColumnWidth(Math.max(0, Math.floor(node.clientWidth)));
-    measure();
-
-    if (typeof ResizeObserver === 'undefined') {
-      return;
-    }
-
-    const observer = new ResizeObserver(() => measure());
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, []);
+    setRotationXInput(formatRotationValue(rotationX));
+  }, [rotationX]);
 
   useEffect(() => {
-    if (viewportRatioLocked) {
-      return;
-    }
-    setViewportRatioInput(formatViewportRatio(width, height));
-    setViewportRatioError(null);
-  }, [height, viewportRatioLocked, width]);
-
-  const applyParsedResult = useCallback((parsed: ParseResult, source: string, action: ParseAction): void => {
-    const parsedHasVertexColor = meshSupportsVertexColor(parsed);
-    const parsedHasNormals = meshSupportsNormals(parsed);
-    const preferredColorMode = getPreferredColorMode(parsedHasVertexColor, parsedHasNormals);
-    setLastParsedSource(source);
-    setResult(parsed);
-    setMeshVisible(true);
-    setColorMode((current) => {
-      if (action === 'load' || action === 'reload') {
-        return preferredColorMode;
-      }
-      if (current === 'per-vertex' && !parsedHasVertexColor) {
-        return preferredColorMode;
-      }
-      if (current === 'normals' && !parsedHasNormals) {
-        return preferredColorMode;
-      }
-      return current;
-    });
-
-    if (parsed.diagnostics.some((item) => item.severity === 'error')) {
-      if (action === 'load') {
-        setStatusNote('Loaded with errors');
-      } else if (action === 'reload') {
-        setStatusNote('Reload completed with errors');
-      } else {
-        setStatusNote('Parse completed with errors');
-      }
-      return;
-    }
-
-    if (action === 'load') {
-      setStatusNote('Mesh loaded successfully');
-    } else if (action === 'reload') {
-      setStatusNote('Reload completed successfully');
-    } else {
-      setStatusNote('Parse completed successfully');
-    }
-  }, []);
+    setRotationYInput(formatRotationValue(rotationY));
+  }, [rotationY]);
 
   const clearActiveWorker = useCallback(() => {
     if (parseWorkerRef.current) {
@@ -348,9 +379,104 @@ export function App(): JSX.Element {
     };
   }, [clearActiveWorker]);
 
+  const applyParsedResult = useCallback(
+    (parsed: ParseResult, source: string, action: ParseAction, parsedFormat: MeshSourceFormat): void => {
+      const parsedHasVertexColor = meshSupportsVertexColor(parsed);
+      const parsedHasNormals = meshSupportsNormals(parsed);
+      const preferredColorMode = getPreferredColorMode(parsedHasVertexColor, parsedHasNormals);
+
+      setSourceFormat(parsedFormat);
+      setLastParsedSource(source);
+      setResult(parsed);
+      setMeshVisible(parsed.mesh.vertexRows.length > 0);
+      setColorMode((current) => {
+        if (action === 'load' || action === 'reload' || action === 'parse') {
+          return preferredColorMode;
+        }
+        if (current === 'per-vertex' && !parsedHasVertexColor) {
+          return preferredColorMode;
+        }
+        if (current === 'normals' && !parsedHasNormals) {
+          return preferredColorMode;
+        }
+        return current;
+      });
+
+      const actionLabel = action === 'load' ? 'Loaded' : action === 'reload' ? 'Reloaded' : 'Parsed';
+      const formatLabel = FORMAT_LABEL[parsedFormat];
+
+      if (parsed.diagnostics.some((item) => item.severity === 'error')) {
+        setStatusNote(`${actionLabel} ${formatLabel} with errors.`);
+        return;
+      }
+
+      if (parsed.mesh.vertexRows.length === 0) {
+        setStatusNote(`${actionLabel} ${formatLabel}; no renderable geometry.`);
+        return;
+      }
+
+      setStatusNote(`${actionLabel} ${formatLabel} successfully.`);
+    },
+    []
+  );
+
   const parseSource = useCallback(
-    async (source: string, action: ParseAction): Promise<void> => {
-      const runSyncParse = (): void => {
+    async (source: string, action: ParseAction, fileName?: string | null): Promise<void> => {
+      parseRequestIdRef.current += 1;
+      const requestId = parseRequestIdRef.current;
+      clearActiveWorker();
+      setParseStatus('active');
+      setParseProgress(0);
+      setParseProgressStage('header');
+
+      const resolvedFormat = resolveInputFormat(source, inputFormatMode, fileName);
+      setSourceFormat(resolvedFormat);
+
+      if (action === 'load') {
+        setStatusNote(`Parsing ${FORMAT_LABEL[resolvedFormat]} file...`);
+      } else if (action === 'reload') {
+        setStatusNote(`Parsing reloaded ${FORMAT_LABEL[resolvedFormat]} file...`);
+      } else {
+        setStatusNote(`Parsing editor text as ${FORMAT_LABEL[resolvedFormat]}...`);
+      }
+
+      const finish = (): void => {
+        if (parseRequestIdRef.current === requestId) {
+          setParseStatus('idle');
+          setParseProgress(0);
+        }
+      };
+
+      if (resolvedFormat === 'unknown') {
+        const parsed = parseByFormat(source, 'unknown');
+        if (parseRequestIdRef.current === requestId) {
+          applyParsedResult(parsed, source, action, 'unknown');
+        }
+        finish();
+        return;
+      }
+
+      if (resolvedFormat !== 'vtx') {
+        try {
+          setParseProgress(30);
+          const parsed = parseByFormat(source, resolvedFormat);
+          if (parseRequestIdRef.current !== requestId) {
+            return;
+          }
+          setParseProgress(100);
+          setParseProgressStage('done');
+          applyParsedResult(parsed, source, action, resolvedFormat);
+        } catch {
+          if (parseRequestIdRef.current === requestId) {
+            setStatusNote('Parse failed.');
+          }
+        } finally {
+          finish();
+        }
+        return;
+      }
+
+      const runSyncVtx = (): void => {
         try {
           const parsed = parseMesh(source, {
             onProgress: (progress) => {
@@ -364,35 +490,18 @@ export function App(): JSX.Element {
           if (parseRequestIdRef.current !== requestId) {
             return;
           }
-          applyParsedResult(parsed, source, action);
+          applyParsedResult(parsed, source, action, 'vtx');
         } catch {
           if (parseRequestIdRef.current === requestId) {
             setStatusNote('Parse failed.');
           }
         } finally {
-          if (parseRequestIdRef.current === requestId) {
-            setParseStatus('idle');
-            setParseProgress(0);
-          }
+          finish();
         }
       };
 
-      parseRequestIdRef.current += 1;
-      const requestId = parseRequestIdRef.current;
-      clearActiveWorker();
-      setParseStatus('active');
-      setParseProgress(0);
-      setParseProgressStage('header');
-      if (action === 'load') {
-        setStatusNote('Parsing loaded file...');
-      } else if (action === 'reload') {
-        setStatusNote('Parsing reloaded file...');
-      } else {
-        setStatusNote('Parsing editor text...');
-      }
-
       if (typeof Worker === 'undefined') {
-        runSyncParse();
+        runSyncVtx();
         return;
       }
 
@@ -406,10 +515,7 @@ export function App(): JSX.Element {
               parseWorkerRef.current = null;
             }
             worker.terminate();
-            if (parseRequestIdRef.current === requestId) {
-              setParseStatus('idle');
-              setParseProgress(0);
-            }
+            finish();
             resolve();
           };
 
@@ -426,7 +532,7 @@ export function App(): JSX.Element {
             }
 
             if (message.type === 'result') {
-              applyParsedResult(message.result, message.source, message.action);
+              applyParsedResult(message.result, message.source, message.action, 'vtx');
               finalize();
               return;
             }
@@ -451,10 +557,10 @@ export function App(): JSX.Element {
           worker.postMessage(request);
         });
       } catch {
-        runSyncParse();
+        runSyncVtx();
       }
     },
-    [applyParsedResult, clearActiveWorker]
+    [applyParsedResult, clearActiveWorker, inputFormatMode]
   );
 
   function handleCancelParse(): void {
@@ -497,11 +603,41 @@ export function App(): JSX.Element {
     }
 
     const timer = window.setTimeout(() => {
-      void parseSource(editorText, 'parse');
+      const hintName = selectedFileName !== 'No file selected' ? selectedFileName : undefined;
+      void parseSource(editorText, 'parse', hintName);
     }, 250);
 
     return () => window.clearTimeout(timer);
-  }, [editorText, isLargeSourceDeferred, lastParsedSource, parseMode, parseSource]);
+  }, [editorText, isLargeSourceDeferred, lastParsedSource, parseMode, parseSource, selectedFileName]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      const target = event.target as HTMLElement | null;
+      if (target) {
+        const tag = target.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable) {
+          return;
+        }
+      }
+
+      if (event.key === 'ArrowLeft') {
+        event.preventDefault();
+        setRotationY((value) => wrapRotationY(value - KEYBOARD_ROTATION_STEP));
+      } else if (event.key === 'ArrowRight') {
+        event.preventDefault();
+        setRotationY((value) => wrapRotationY(value + KEYBOARD_ROTATION_STEP));
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        setRotationX((value) => clampRotationX(value + KEYBOARD_ROTATION_STEP));
+      } else if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        setRotationX((value) => clampRotationX(value - KEYBOARD_ROTATION_STEP));
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   function readFileWithFileReader(file: File, requestId: number): Promise<string> {
     return new Promise((resolve, reject) => {
@@ -576,7 +712,7 @@ export function App(): JSX.Element {
       if (shouldDeferEditor) {
         setStatusNote('Large file loaded in responsive mode. Click "Load Full Editor" only if you need to edit text.');
       }
-      await parseSource(text, 'load');
+      await parseSource(text, 'load', file.name);
       if (loadRequestIdRef.current === requestId) {
         setFileLoadProgress(0);
       }
@@ -600,6 +736,7 @@ export function App(): JSX.Element {
       setFileBaselineText('');
       setLastParsedSource('');
       setLastExportedKeys({ vtx: '', obj: '', gltf: '' });
+      setSourceFormat('unknown');
       setStatusNote('Failed to read selected file. Mesh cleared.');
     }
   }
@@ -667,7 +804,7 @@ export function App(): JSX.Element {
       setDeferredSourceText(shouldDeferEditor ? latestText : null);
       setEditorText(shouldDeferEditor ? '' : latestText);
       setFileBaselineText(shouldDeferEditor ? '' : latestText);
-      await parseSource(latestText, 'reload');
+      await parseSource(latestText, 'reload', latestFile.name);
       if (loadRequestIdRef.current === requestId) {
         setFileLoadProgress(0);
       }
@@ -754,15 +891,288 @@ export function App(): JSX.Element {
     if (activeSourceText.trim().length === 0) {
       setResult(null);
       setMeshVisible(false);
+      setSourceFormat('unknown');
       setLastParsedSource('');
       setLastExportedKeys({ vtx: '', obj: '', gltf: '' });
       setStatusNote('Editor is empty. Mesh cleared.');
       return;
     }
-    void parseSource(activeSourceText, 'parse');
+    const hintName = selectedFileName !== 'No file selected' ? selectedFileName : undefined;
+    void parseSource(activeSourceText, 'parse', hintName);
   }
 
-  const canExport = !isReadingFile && (exportFormat === 'vtx' ? activeSourceText.length > 0 : meshVisible && Boolean(result));
+  async function handleConvertEditor(): Promise<void> {
+    if (activeSourceText.trim().length === 0) {
+      setStatusNote('Editor is empty.');
+      return;
+    }
+
+    const detected = resolveInputFormat(
+      activeSourceText,
+      inputFormatMode,
+      selectedFileName !== 'No file selected' ? selectedFileName : undefined
+    );
+    if (detected === 'unknown') {
+      setStatusNote('Cannot convert because input format is unknown. Select a format and parse first.');
+      return;
+    }
+
+    const parsed = parseByFormat(activeSourceText, detected);
+    if (parsed.diagnostics.some((diag) => diag.severity === 'error')) {
+      applyParsedResult(parsed, activeSourceText, 'parse', detected);
+      setStatusNote('Conversion blocked: fix parse errors first.');
+      return;
+    }
+
+    if (detected === 'gltf' && convertTargetFormat !== 'gltf' && includesIgnoredDataWarnings(parsed)) {
+      const accepted = window.confirm(
+        'This glTF contains non-geometry data that is ignored in mesh-only mode. Converting may drop those fields. Continue?'
+      );
+      if (!accepted) {
+        return;
+      }
+    }
+
+    let convertedText = '';
+    if (convertTargetFormat === 'vtx') {
+      convertedText = exportVtx(parsed.mesh);
+    } else if (convertTargetFormat === 'obj') {
+      convertedText = exportObj(parsed.mesh);
+    } else {
+      convertedText = exportGltf(parsed.mesh, { indexMode: exportIndexMode });
+    }
+
+    if (!convertedText) {
+      setStatusNote('Conversion failed.');
+      return;
+    }
+
+    setDeferredSourceText(null);
+    setEditorText(convertedText);
+    setLastExportedKeys({ vtx: '', obj: '', gltf: '' });
+
+    const convertedFormat = detectFormatFromText(convertedText);
+    setSourceFormat(convertedFormat);
+    setStatusNote(`Editor converted to ${FORMAT_LABEL[convertedFormat]}.`);
+
+    if (parseMode === 'auto') {
+      void parseSource(convertedText, 'parse');
+    }
+  }
+
+  function handleLoadFullEditor(): void {
+    if (!deferredSourceText) {
+      return;
+    }
+    setEditorText(deferredSourceText);
+    setFileBaselineText(deferredSourceText);
+    setDeferredSourceText(null);
+    setStatusNote('Loaded full text into editor.');
+  }
+
+  function handleSolidColorPresetChange(value: string): void {
+    const presetId = value as SolidColorPresetId;
+    setSolidColorPreset(presetId);
+    if (presetId === 'custom') {
+      return;
+    }
+    const preset = SOLID_COLOR_PRESETS.find((item) => item.id === presetId);
+    if (!preset) {
+      return;
+    }
+    setSolidColor(preset.color);
+  }
+
+  function handleSolidColorChange(value: string): void {
+    const normalized = value.toLowerCase();
+    setSolidColor(normalized);
+    setSolidColorPreset(findSolidColorPreset(normalized));
+  }
+
+  function handleResetRenderSettings(): void {
+    setProjection('perspective');
+    setCulling('back');
+    setHandedness('right-handed');
+    setWinding('CCW');
+    setShading('flat');
+    setColorMode(getPreferredColorMode(hasVertexColor, hasNormals));
+    setSolidColor(SOLID_COLOR_PRESETS[0].color);
+    setSolidColorPreset(SOLID_COLOR_PRESETS[0].id);
+    setDebugWireframe(false);
+    setDebugShowVertexIndices(false);
+    setDebugShowFaceIndices(false);
+    setDebugHighlightOrphans(false);
+    setDebugHighlightDegenerates(false);
+    setRotationX(0);
+    setRotationY(0);
+    setRotationXInput('0');
+    setRotationYInput('0');
+    setCameraRadiusScale(1);
+    setCameraRadiusInput(formatZoomPercentValue(radiusToZoomPercent(1)));
+    setCameraRadiusError(null);
+  }
+
+  function handleRotationXInputChange(value: string): void {
+    if (!/^-?\d*(\.\d{0,3})?$/.test(value)) {
+      return;
+    }
+    setRotationXInput(value);
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed)) {
+      return;
+    }
+    setRotationX(clampRotationX(parsed));
+  }
+
+  function handleRotationXBlur(): void {
+    const parsed = Number(rotationXInput);
+    if (!Number.isFinite(parsed)) {
+      setRotationXInput(formatRotationValue(rotationX));
+      return;
+    }
+    const clamped = clampRotationX(parsed);
+    setRotationX(clamped);
+    setRotationXInput(formatRotationValue(clamped));
+  }
+
+  function handleRotationYInputChange(value: string): void {
+    if (!/^-?\d*(\.\d{0,3})?$/.test(value)) {
+      return;
+    }
+    setRotationYInput(value);
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed)) {
+      return;
+    }
+    setRotationY(wrapRotationY(parsed));
+  }
+
+  function handleRotationYBlur(): void {
+    const parsed = Number(rotationYInput);
+    if (!Number.isFinite(parsed)) {
+      setRotationYInput(formatRotationValue(rotationY));
+      return;
+    }
+    const wrapped = wrapRotationY(parsed);
+    setRotationY(wrapped);
+    setRotationYInput(formatRotationValue(wrapped));
+  }
+
+  function handleCameraRadiusChange(value: string): void {
+    const normalized = value.replace(',', '.');
+    if (!/^\d*(\.\d{0,1})?$/.test(normalized)) {
+      return;
+    }
+    setCameraRadiusInput(normalized);
+
+    const parsed = Number(normalized);
+    if (!Number.isFinite(parsed)) {
+      setCameraRadiusError(`Enter a zoom from ${formatZoomPercentValue(radiusToZoomPercent(CAMERA_RADIUS_MAX))}% to ${formatZoomPercentValue(radiusToZoomPercent(CAMERA_RADIUS_MIN))}%.`);
+      return;
+    }
+
+    const zoomMin = radiusToZoomPercent(CAMERA_RADIUS_MAX);
+    const zoomMax = radiusToZoomPercent(CAMERA_RADIUS_MIN);
+    if (parsed < zoomMin || parsed > zoomMax) {
+      setCameraRadiusError(`Zoom must be between ${formatZoomPercentValue(zoomMin)}% and ${formatZoomPercentValue(zoomMax)}%.`);
+      return;
+    }
+
+    setCameraRadiusError(null);
+    setCameraRadiusScale(zoomPercentToRadius(parsed));
+  }
+
+  function handleCameraRadiusBlur(): void {
+    const parsed = Number(cameraRadiusInput);
+    const zoomMin = radiusToZoomPercent(CAMERA_RADIUS_MAX);
+    const zoomMax = radiusToZoomPercent(CAMERA_RADIUS_MIN);
+    if (!Number.isFinite(parsed) || parsed < zoomMin || parsed > zoomMax) {
+      setCameraRadiusInput(formatZoomPercentValue(radiusToZoomPercent(cameraRadiusScale)));
+      return;
+    }
+    setCameraRadiusInput(formatZoomPercentValue(parsed));
+  }
+
+  function handleCameraRadiusSliderChange(value: string): void {
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed)) {
+      return;
+    }
+    const clamped = clampZoomPercent(parsed);
+    setCameraRadiusScale(zoomPercentToRadius(clamped));
+    setCameraRadiusInput(formatZoomPercentValue(clamped));
+    setCameraRadiusError(null);
+  }
+
+  function adjustZoomPercentByStep(direction: 1 | -1): void {
+    setCameraRadiusScale((currentRadius) => {
+      const currentZoom = radiusToZoomPercent(currentRadius);
+      const scaled = currentZoom / ZOOM_PERCENT_STEP;
+      const isOnStep = Math.abs(scaled - Math.round(scaled)) < 1e-8;
+
+      let next = currentZoom;
+      if (direction > 0) {
+        next = isOnStep ? currentZoom + ZOOM_PERCENT_STEP : Math.ceil(scaled) * ZOOM_PERCENT_STEP;
+      } else {
+        next = isOnStep ? currentZoom - ZOOM_PERCENT_STEP : Math.floor(scaled) * ZOOM_PERCENT_STEP;
+      }
+
+      const clamped = clampZoomPercent(next);
+      setCameraRadiusInput(formatZoomPercentValue(clamped));
+      setCameraRadiusError(null);
+      return zoomPercentToRadius(clamped);
+    });
+  }
+
+  function handleViewportPointerDown(event: ReactPointerEvent<HTMLDivElement>): void {
+    const target = event.target as HTMLElement;
+    if (target.closest('[data-viewport-control="true"]')) {
+      return;
+    }
+
+    dragRef.current.active = true;
+    dragRef.current.pointerId = event.pointerId;
+    dragRef.current.x = event.clientX;
+    dragRef.current.y = event.clientY;
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  function handleViewportPointerMove(event: ReactPointerEvent<HTMLDivElement>): void {
+    if (!dragRef.current.active || dragRef.current.pointerId !== event.pointerId) {
+      return;
+    }
+
+    const dx = event.clientX - dragRef.current.x;
+    const dy = event.clientY - dragRef.current.y;
+    dragRef.current.x = event.clientX;
+    dragRef.current.y = event.clientY;
+
+    setRotationY((value) => wrapRotationY(value + dx * 0.45));
+    setRotationX((value) => clampRotationX(value - dy * 0.35));
+  }
+
+  function handleViewportPointerUp(event: ReactPointerEvent<HTMLDivElement>): void {
+    if (dragRef.current.pointerId !== event.pointerId) {
+      return;
+    }
+    dragRef.current.active = false;
+    dragRef.current.pointerId = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  }
+
+  function handleViewportDoubleClick(event: ReactMouseEvent<HTMLDivElement>): void {
+    const target = event.target as HTMLElement;
+    if (target.closest('[data-viewport-control="true"]')) {
+      return;
+    }
+    if (event.metaKey || event.ctrlKey) {
+      adjustZoomPercentByStep(-1);
+      return;
+    }
+    adjustZoomPercentByStep(1);
+  }
 
   function getBaseDownloadName(): string {
     if (!selectedFile || selectedFileName === 'No file selected') {
@@ -773,21 +1183,20 @@ export function App(): JSX.Element {
     return dotIndex > 0 ? selectedFileName.slice(0, dotIndex) : selectedFileName;
   }
 
-  function buildExportPayload():
-    | { text: string; mimeType: string; downloadName: string; label: string }
-    | null {
+  function buildExportPayload(): { text: string; mimeType: string; downloadName: string; label: string } | null {
     const baseName = getBaseDownloadName();
+
+    if (!result) {
+      return null;
+    }
+
     if (exportFormat === 'vtx') {
       return {
-        text: activeSourceText,
+        text: exportVtx(result.mesh),
         mimeType: 'text/plain;charset=utf-8',
         downloadName: `${baseName}.vtx`,
         label: 'VTX'
       };
-    }
-
-    if (!result) {
-      return null;
     }
 
     if (exportFormat === 'obj') {
@@ -807,13 +1216,15 @@ export function App(): JSX.Element {
     };
   }
 
+  const canExport = !isReadingFile && !isParsing && meshVisible && Boolean(result);
+
   function handleCopyExport(): void {
     if (!canExport || !navigator.clipboard) {
       return;
     }
 
-    if (exportFormat !== 'vtx' && structuredExportDirty) {
-      setStatusNote('OBJ/glTF export is stale. Parse editor text first.');
+    if (structuredExportDirty) {
+      setStatusNote('Export output is stale. Parse editor text first.');
       return;
     }
 
@@ -843,8 +1254,8 @@ export function App(): JSX.Element {
       return;
     }
 
-    if (exportFormat !== 'vtx' && structuredExportDirty) {
-      setStatusNote('OBJ/glTF export is stale. Parse editor text first.');
+    if (structuredExportDirty) {
+      setStatusNote('Export output is stale. Parse editor text first.');
       return;
     }
 
@@ -882,779 +1293,877 @@ export function App(): JSX.Element {
     }
   }
 
-  function handleFitToMesh(): void {
-    setFitRequestKey((value) => value + 1);
+  type IconOption<TValue extends string> = {
+    value: TValue;
+    label: string;
+    icon: LucideIcon;
+    disabled?: boolean;
+  };
+
+  const projectionOptions: IconOption<ProjectionMode>[] = [
+    { value: 'perspective', label: 'Perspective', icon: Eye },
+    { value: 'orthographic', label: 'Orthographic', icon: Square }
+  ];
+  const shadingOptions: IconOption<ShadingMode>[] = [
+    { value: 'unlit', label: 'Unlit', icon: Sun },
+    { value: 'flat', label: 'Flat', icon: Square },
+    { value: 'smooth', label: 'Smooth', icon: Circle }
+  ];
+  const colorModeOptions: IconOption<ColorMode>[] = [
+    { value: 'per-vertex', label: 'Vertex', icon: Palette, disabled: !hasVertexColor },
+    { value: 'normals', label: 'Normal', icon: Scan, disabled: !hasNormals },
+    { value: 'solid', label: 'Solid', icon: Droplets }
+  ];
+  const cullingOptions: IconOption<CullingMode>[] = [
+    { value: 'none', label: 'None', icon: CircleOff },
+    { value: 'back', label: 'Back', icon: Shield },
+    { value: 'front', label: 'Front', icon: ShieldOff }
+  ];
+  const handednessOptions: IconOption<HandednessMode>[] = [
+    { value: 'right-handed', label: 'Right', icon: ArrowRight },
+    { value: 'left-handed', label: 'Left', icon: ArrowLeft }
+  ];
+  const windingOptions: IconOption<WindingMode>[] = [
+    { value: 'CCW', label: 'CCW', icon: RotateCcw },
+    { value: 'CW', label: 'CW', icon: RotateCw }
+  ];
+
+  const debugGroupValue = [
+    debugWireframe ? 'wireframe' : '',
+    debugShowVertexIndices ? 'vertex' : '',
+    debugShowFaceIndices ? 'face' : '',
+    debugHighlightOrphans ? 'orphans' : '',
+    debugHighlightDegenerates ? 'degenerates' : ''
+  ].filter((value) => value.length > 0);
+
+  function renderToggleItem<TValue extends string>(
+    groupLabel: string,
+    option: IconOption<TValue>,
+    selected: boolean
+  ): JSX.Element {
+    const Icon = option.icon;
+    const expandedStateClasses =
+      'data-[state=on]:bg-primary data-[state=on]:text-primary-foreground data-[state=on]:border-primary data-[state=off]:bg-background data-[state=off]:text-foreground';
+    const collapsedStateClasses =
+      selected
+        ? 'bg-blue-600 text-white ring-2 ring-blue-500 border-blue-500 relative z-10 hover:bg-blue-600 hover:text-white'
+        : 'bg-background text-foreground hover:bg-background hover:text-foreground';
+    const expandedClasses = 'rounded-none first:rounded-l-md last:rounded-r-md border-l-0 first:border-l w-full justify-center';
+    const collapsedClasses =
+      'h-8 w-8 p-0 rounded-none first:rounded-t-md last:rounded-b-md border-t-0 first:border-t border-l border-r justify-center';
+    const itemContent = (
+      <ToggleGroupItem
+        key={option.value}
+        value={option.value}
+        size="sm"
+        variant="outline"
+        aria-label={`${groupLabel} ${option.label}`}
+        disabled={option.disabled}
+        className={`${optionsPanelOpen ? `${expandedStateClasses} ${expandedClasses}` : `${collapsedStateClasses} ${collapsedClasses}`}`}
+      >
+        {optionsPanelOpen ? <span>{option.label}</span> : <Icon className="h-4 w-4" />}
+      </ToggleGroupItem>
+    );
+
+    if (optionsPanelOpen) {
+      return itemContent;
+    }
+
+    return (
+      <Tooltip key={option.value}>
+        <TooltipTrigger asChild>{itemContent}</TooltipTrigger>
+        <TooltipContent side="left">{`${groupLabel}: ${option.label}`}</TooltipContent>
+      </Tooltip>
+    );
   }
 
-  function handleResetRenderSettings(): void {
-    setProjection('perspective');
-    setCulling('back');
-    setHandedness('right-handed');
-    setWinding('CCW');
-    setShading('flat');
-    setColorMode(getPreferredColorMode(hasVertexColor, hasNormals));
-    setSolidColor(SOLID_COLOR_PRESETS[0].color);
-    setSolidColorPreset(SOLID_COLOR_PRESETS[0].id);
-    setDebugWireframe(false);
-    setDebugShowVertexIndices(false);
-    setDebugShowFaceIndices(false);
-    setDebugHighlightOrphans(false);
-    setDebugHighlightDegenerates(false);
-    setRotationX(0);
-    setRotationY(0);
-    setCameraRadiusScale(1);
-    setCameraRadiusInput('1');
-    setCameraRadiusError(null);
-    setFitRequestKey((value) => value + 1);
-  }
+  function renderOptionSection<TValue extends string>(config: {
+    groupLabel: string;
+    groupIcon: LucideIcon;
+    value: TValue;
+    onValueChange: (value: TValue) => void;
+    options: IconOption<TValue>[];
+  }): JSX.Element {
+    const GroupIcon = config.groupIcon;
 
-  function handleCameraRadiusChange(value: string): void {
-    setCameraRadiusInput(value);
-
-    const parsed = Number(value);
-    if (!Number.isFinite(parsed)) {
-      setCameraRadiusError(`Enter a number from ${CAMERA_RADIUS_MIN} to ${CAMERA_RADIUS_MAX}.`);
-      return;
+    if (!optionsPanelOpen) {
+      return (
+        <div className="flex flex-col items-center">
+          <ToggleGroup
+            type="single"
+            value={config.value}
+            onValueChange={(value) => {
+              if (!value) {
+                return;
+              }
+              config.onValueChange(value as TValue);
+            }}
+            className="flex-col items-stretch gap-0"
+          >
+            {config.options.map((option) => renderToggleItem(config.groupLabel, option, config.value === option.value))}
+          </ToggleGroup>
+        </div>
+      );
     }
 
-    if (parsed < CAMERA_RADIUS_MIN || parsed > CAMERA_RADIUS_MAX) {
-      setCameraRadiusError(`Radius must be between ${CAMERA_RADIUS_MIN} and ${CAMERA_RADIUS_MAX}.`);
-      return;
-    }
+    return (
+      <div className="space-y-1">
+        <div className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
+          <GroupIcon className="h-3.5 w-3.5" />
+          <span>{config.groupLabel}</span>
+        </div>
 
-    setCameraRadiusError(null);
-    setCameraRadiusScale(parsed);
-  }
-
-  function handleCameraRadiusSliderChange(value: string): void {
-    const parsed = Number(value);
-    if (!Number.isFinite(parsed)) {
-      return;
-    }
-    setCameraRadiusScale(parsed);
-    setCameraRadiusInput(String(parsed));
-    setCameraRadiusError(null);
-  }
-
-  function parsePositiveInteger(value: string): number | null {
-    if (!/^\d+$/.test(value.trim())) {
-      return null;
-    }
-    const parsed = Number(value);
-    if (!Number.isFinite(parsed) || !Number.isInteger(parsed) || parsed <= 0) {
-      return null;
-    }
-    return parsed;
-  }
-
-  function syncLockedViewportByWidth(nextWidth: number): void {
-    const ratio = parseViewportRatio(viewportRatioInput);
-    if (!ratio) {
-      setViewportRatioError('Ratio must use W:H (for example, 16:9).');
-      return;
-    }
-    const nextHeight = Math.max(1, Math.round((nextWidth * ratio.height) / ratio.width));
-    setHeight(nextHeight);
-    setHeightInput(String(nextHeight));
-    setViewportRatioError(null);
-  }
-
-  function syncLockedViewportByHeight(nextHeight: number): void {
-    const ratio = parseViewportRatio(viewportRatioInput);
-    if (!ratio) {
-      setViewportRatioError('Ratio must use W:H (for example, 16:9).');
-      return;
-    }
-    const nextWidth = Math.max(1, Math.round((nextHeight * ratio.width) / ratio.height));
-    setWidth(nextWidth);
-    setWidthInput(String(nextWidth));
-    setViewportRatioError(null);
-  }
-
-  function handleViewportWidthChange(value: string): void {
-    setWidthInput(value);
-    const nextWidth = parsePositiveInteger(value);
-    if (nextWidth === null) {
-      if (value.trim().length > 0) {
-        setViewportSizeError('Canvas width must be a positive integer.');
-      } else {
-        setViewportSizeError(null);
-      }
-      return;
-    }
-    setWidth(nextWidth);
-    setViewportSizeError(null);
-    if (viewportRatioLocked) {
-      syncLockedViewportByWidth(nextWidth);
-    }
-  }
-
-  function handleViewportHeightChange(value: string): void {
-    setHeightInput(value);
-    const nextHeight = parsePositiveInteger(value);
-    if (nextHeight === null) {
-      if (value.trim().length > 0) {
-        setViewportSizeError('Canvas height must be a positive integer.');
-      } else {
-        setViewportSizeError(null);
-      }
-      return;
-    }
-    setHeight(nextHeight);
-    setViewportSizeError(null);
-    if (viewportRatioLocked) {
-      syncLockedViewportByHeight(nextHeight);
-    }
-  }
-
-  function handleViewportRatioChange(value: string): void {
-    setViewportRatioInput(value);
-    const ratio = parseViewportRatio(value);
-    if (!ratio) {
-      setViewportRatioError(viewportRatioLocked ? 'Ratio must use W:H (for example, 16:9).' : null);
-      return;
-    }
-    setViewportRatioError(null);
-    if (viewportRatioLocked) {
-      const nextHeight = Math.max(1, Math.round((width * ratio.height) / ratio.width));
-      setHeight(nextHeight);
-      setHeightInput(String(nextHeight));
-    }
-  }
-
-  function handleViewportRatioLockToggle(): void {
-    const nextLocked = !viewportRatioLocked;
-    setViewportRatioLocked(nextLocked);
-
-    if (!nextLocked) {
-      setViewportRatioError(null);
-      return;
-    }
-
-    const ratio = parseViewportRatio(viewportRatioInput);
-    if (!ratio) {
-      const fallbackRatio = formatViewportRatio(width, height);
-      setViewportRatioInput(fallbackRatio);
-      setViewportRatioError(null);
-      return;
-    }
-
-    const nextHeight = Math.max(1, Math.round((width * ratio.height) / ratio.width));
-    setHeight(nextHeight);
-    setHeightInput(String(nextHeight));
-    setViewportRatioError(null);
-  }
-
-  function handleSolidColorPresetChange(value: string): void {
-    const presetId = value as SolidColorPresetId;
-    setSolidColorPreset(presetId);
-    if (presetId === 'custom') {
-      return;
-    }
-    const preset = SOLID_COLOR_PRESETS.find((item) => item.id === presetId);
-    if (!preset) {
-      return;
-    }
-    setSolidColor(preset.color);
-  }
-
-  function handleSolidColorChange(value: string): void {
-    const normalized = value.toLowerCase();
-    setSolidColor(normalized);
-    setSolidColorPreset(findSolidColorPreset(normalized));
-  }
-
-  function handleLoadFullEditor(): void {
-    if (!deferredSourceText) {
-      return;
-    }
-    setEditorText(deferredSourceText);
-    setFileBaselineText(deferredSourceText);
-    setDeferredSourceText(null);
-    setStatusNote('Loaded full text into editor.');
+        <ToggleGroup
+          type="single"
+          value={config.value}
+          onValueChange={(value) => {
+            if (!value) {
+              return;
+            }
+            config.onValueChange(value as TValue);
+          }}
+          className="!grid w-full gap-0"
+          style={
+            { gridTemplateColumns: `repeat(${config.options.length}, minmax(0, 1fr))` } as React.CSSProperties
+          }
+        >
+          {config.options.map((option) => renderToggleItem(config.groupLabel, option, config.value === option.value))}
+        </ToggleGroup>
+      </div>
+    );
   }
 
   return (
-    <main className="mx-auto grid min-h-screen w-full max-w-7xl gap-6 px-4 py-6 lg:grid-cols-12 lg:px-6">
-      <Card className="lg:col-span-5">
-        <CardHeader>
-          <CardTitle>Vertex</CardTitle>
-          <CardDescription>File-first mesh loader with parser diagnostics and export scaffolding.</CardDescription>
-        </CardHeader>
+    <div className="flex h-screen min-h-0 flex-col overflow-hidden">
+      <header className="flex h-10 items-center justify-between border-b border-border bg-card px-3">
+        <div className="flex items-center gap-2">
+          <h1 className="text-sm font-semibold">Vertex</h1>
+          <Badge variant="outline">Source: {FORMAT_LABEL[sourceFormat]}</Badge>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button size="sm" variant="outline" onClick={() => setStatusPanelOpen((value) => !value)}>
+            Status
+          </Button>
+          {unsavedTargets.length > 0 ? (
+            <span aria-label="Dirty" title="Dirty" className="inline-block h-2.5 w-2.5 rounded-full bg-blue-600" />
+          ) : null}
+          {warningCount > 0 ? (
+            <Badge variant="outline" className="border-yellow-500 bg-yellow-50 text-yellow-700">
+              Warn
+            </Badge>
+          ) : null}
+          {errorCount > 0 ? (
+            <Badge variant="outline" className="border-red-500 bg-red-50 text-red-700">
+              Err
+            </Badge>
+          ) : null}
+        </div>
+      </header>
 
-        <CardContent className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="mesh-file">Mesh File</Label>
-            {supportsFileHandleOpen ? (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => void handleOpenLiveFile()}
-                disabled={isReadingFile || isParsing}
-              >
-                Open File
-              </Button>
-            ) : (
-              <Input
-                id="mesh-file"
-                type="file"
-                accept=".vtx,.txt,.mesh,text/plain"
-                disabled={isReadingFile || isParsing}
-                onChange={(event) => {
-                  void handleFileInputChange(event);
-                }}
-              />
-            )}
-            <p className="text-xs text-muted-foreground">Selected: {selectedFileName}</p>
-            <p className="text-xs text-muted-foreground">
-              Reload source: {liveFileHandle ? 'live file handle' : selectedFile ? 'file snapshot' : 'none'}
-            </p>
-          </div>
+      <SidebarProvider
+        defaultOpen={true}
+        className="min-h-0 flex-1 overflow-hidden"
+      >
+        <SidebarOpenBridge onChange={setOptionsPanelOpen} />
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+        <aside className="w-[340px] shrink-0 border-r border-border bg-card">
+          <ScrollArea className="h-full">
+            <div className="space-y-3 p-3 text-xs">
+              <Card>
+                <CardHeader className="space-y-1 p-3 pb-2">
+                  <CardTitle className="text-sm">Files</CardTitle>
+                  <CardDescription className="text-xs">Compact file and parser workflow.</CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-2 p-3 pt-0">
+                  <Label htmlFor="mesh-file" className="text-xs">
+                    Mesh File
+                  </Label>
+                  {supportsFileHandleOpen ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="w-full justify-start"
+                      onClick={() => void handleOpenLiveFile()}
+                      disabled={isReadingFile || isParsing}
+                    >
+                      Open File
+                    </Button>
+                  ) : (
+                    <Input
+                      id="mesh-file"
+                      type="file"
+                      accept=".vtx,.mesh,.obj,.gltf,.txt,text/plain,application/json,model/gltf+json"
+                      disabled={isReadingFile || isParsing}
+                      onChange={(event) => {
+                        void handleFileInputChange(event);
+                      }}
+                    />
+                  )}
 
-          <Separator />
-
-          <div className="flex flex-wrap gap-2">
-            {supportsFileHandleOpen ? (
-              <Button variant="outline" onClick={() => void handleReload()} disabled={!liveFileHandle || isReadingFile}>
-                Reload
-              </Button>
-            ) : null}
-            {canSaveToSameFile ? (
-              <Button variant="outline" onClick={() => void handleSaveToSameFile()} disabled={isReadingFile}>
-                Save {sourceFileDirty ? <span className="text-red-600">●</span> : null}
-              </Button>
-            ) : null}
-            {supportsFileHandleSaveAs ? (
-              <Button
-                variant="outline"
-                onClick={() => void handleSaveAsNewFile()}
-                disabled={isLargeSourceDeferred || isReadingFile}
-              >
-                Save As {sourceFileDirty ? <span className="text-red-600">●</span> : null}
-              </Button>
-            ) : null}
-            <Button variant="outline" onClick={handleFitToMesh} disabled={!canExport}>
-              Fit to mesh
-            </Button>
-            <Button variant="outline" onClick={handleResetRenderSettings}>
-              Reset render settings
-            </Button>
-            <Select value={parseMode} onValueChange={(value) => setParseMode(value as ParseMode)}>
-              <SelectTrigger id="parse-mode" className="w-[160px]">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="manual">parse on action</SelectItem>
-                <SelectItem value="auto">auto-parse</SelectItem>
-              </SelectContent>
-            </Select>
-            <Button variant="outline" onClick={handleParseEditor} disabled={parseMode === 'auto' || isParsing || isReadingFile}>
-              Parse
-            </Button>
-            {isReadingFile ? (
-              <Button variant="outline" onClick={handleCancelFileLoad}>
-                Cancel Load
-              </Button>
-            ) : null}
-            {isParsing ? (
-              <Button variant="outline" onClick={handleCancelParse}>
-                Cancel Parse
-              </Button>
-            ) : null}
-          </div>
-
-          <div className="flex flex-wrap items-end gap-2">
-            <div className="min-w-[150px] space-y-1">
-              <Label htmlFor="export-format">Export Format</Label>
-              <Select
-                value={exportFormat}
-                onValueChange={(value) => {
-                  const next = value as ExportFormat;
-                  setExportFormat(next);
-                  if (next !== 'gltf') {
-                    setExportIndexMode('indexed');
-                  }
-                }}
-              >
-                <SelectTrigger id="export-format">
-                  <div className="flex items-center gap-2">
-                    <span className={exportDirty[exportFormat] ? 'text-red-600' : 'text-transparent'}>●</span>
-                    <span>{exportFormat}</span>
-                  </div>
-                </SelectTrigger>
-                <SelectContent>
-                  {showVtxExport ? (
-                    <SelectItem value="vtx">
-                      <span className="inline-flex items-center gap-2">
-                        <span className={exportDirty.vtx ? 'text-red-600' : 'text-transparent'}>●</span>
-                        <span>vtx</span>
-                      </span>
-                    </SelectItem>
-                  ) : null}
-                  <SelectItem value="obj">
-                    <span className="inline-flex items-center gap-2">
-                      <span className={exportDirty.obj ? 'text-red-600' : 'text-transparent'}>●</span>
-                      <span>obj</span>
-                    </span>
-                  </SelectItem>
-                  <SelectItem value="gltf">
-                    <span className="inline-flex items-center gap-2">
-                      <span className={exportDirty.gltf ? 'text-red-600' : 'text-transparent'}>●</span>
-                      <span>gltf</span>
-                    </span>
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="min-w-[170px] space-y-1">
-              <Label htmlFor="export-topology">Topology</Label>
-              <Select
-                value={exportIndexMode}
-                onValueChange={(value) => setExportIndexMode(value as GltfIndexMode)}
-                disabled={exportFormat !== 'gltf'}
-              >
-                <SelectTrigger id="export-topology">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="indexed">indexed</SelectItem>
-                  <SelectItem value="non-indexed">non-indexed</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            <Button variant="outline" onClick={handleDownloadExport} disabled={!canExport}>
-              Download
-            </Button>
-            <Button variant="outline" onClick={handleCopyExport} disabled={!canExport}>
-              Copy
-            </Button>
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="mesh-preview">Editor</Label>
-            {isLargeSourceDeferred ? (
-              <Alert>
-                <AlertTitle>Large File Mode</AlertTitle>
-                <AlertDescription className="mt-2 space-y-2">
-                  <p>
-                    Editor text is deferred to keep UI responsive. Parsing/export uses the loaded source text.
+                  <p className="text-xs text-muted-foreground">Selected: {selectedFileName}</p>
+                  <p className="text-xs text-muted-foreground">
+                    Reload source: {liveFileHandle ? 'live file handle' : selectedFile ? 'file snapshot' : 'none'}
                   </p>
-                  <Button variant="outline" size="sm" onClick={handleLoadFullEditor}>
-                    Load Full Editor
-                  </Button>
-                </AlertDescription>
-              </Alert>
-            ) : (
-              <Textarea
-                id="mesh-preview"
-                className="h-56 resize-none font-mono leading-6"
-                value={editorText}
-                onChange={(event) => setEditorText(event.target.value)}
-              />
-            )}
-          </div>
+                  <a href="docs/vtx-format.html" target="_blank" rel="noreferrer" className="inline-block text-xs text-blue-700 underline">
+                    VTX format docs
+                  </a>
 
-          <Separator />
+                  <div className="grid grid-cols-2 gap-2">
+                    {supportsFileHandleOpen ? (
+                      <Button variant="outline" size="sm" onClick={() => void handleReload()} disabled={!liveFileHandle || isReadingFile}>
+                        Reload
+                      </Button>
+                    ) : null}
+                    {canSaveToSameFile ? (
+                      <Button variant="outline" size="sm" onClick={() => void handleSaveToSameFile()} disabled={isReadingFile}>
+                        Save {sourceFileDirty ? <span className="text-blue-600">●</span> : null}
+                      </Button>
+                    ) : null}
+                    {supportsFileHandleSaveAs ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => void handleSaveAsNewFile()}
+                        disabled={isLargeSourceDeferred || isReadingFile}
+                      >
+                        Save As {sourceFileDirty ? <span className="text-blue-600">●</span> : null}
+                      </Button>
+                    ) : null}
+                    <Button variant="outline" size="sm" onClick={handleResetRenderSettings}>
+                      Reset View
+                    </Button>
+                  </div>
 
-          <div className="grid grid-cols-2 gap-2 text-xs">
-            <div>
-              <Label htmlFor="projection-select">Projection</Label>
-              <Select value={projection} onValueChange={(value) => setProjection(value as ProjectionMode)}>
-                <SelectTrigger id="projection-select">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="perspective">perspective</SelectItem>
-                  <SelectItem value="orthographic">orthographic</SelectItem>
-                </SelectContent>
-              </Select>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <Label htmlFor="parse-input-format" className="text-xs">
+                        Input Format
+                      </Label>
+                      <Select value={inputFormatMode} onValueChange={(value) => setInputFormatMode(value as ParseInputFormat)}>
+                        <SelectTrigger id="parse-input-format" className="h-8 text-xs">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="auto">auto</SelectItem>
+                          <SelectItem value="vtx">vtx</SelectItem>
+                          <SelectItem value="obj">obj</SelectItem>
+                          <SelectItem value="gltf">gltf</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div>
+                      <Label htmlFor="parse-mode" className="text-xs">
+                        Parse Mode
+                      </Label>
+                      <Select value={parseMode} onValueChange={(value) => setParseMode(value as ParseMode)}>
+                        <SelectTrigger id="parse-mode" className="h-8 text-xs">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="manual">on action</SelectItem>
+                          <SelectItem value="auto">auto</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    <Button variant="outline" size="sm" onClick={handleParseEditor} disabled={parseMode === 'auto' || isParsing || isReadingFile}>
+                      Parse
+                    </Button>
+                    {isReadingFile ? (
+                      <Button variant="outline" size="sm" onClick={handleCancelFileLoad}>
+                        Cancel Load
+                      </Button>
+                    ) : null}
+                    {isParsing ? (
+                      <Button variant="outline" size="sm" onClick={handleCancelParse}>
+                        Cancel Parse
+                      </Button>
+                    ) : null}
+                  </div>
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader className="p-3 pb-2">
+                  <CardTitle className="text-sm">Export</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-2 p-3 pt-0">
+                  <div className="flex flex-wrap items-end gap-2">
+                    <div className="min-w-[125px]">
+                      <Label htmlFor="export-format" className="text-xs">
+                        Format
+                      </Label>
+                      <Select
+                        value={exportFormat}
+                        onValueChange={(value) => {
+                          const next = value as ExportFormat;
+                          setExportFormat(next);
+                          if (next !== 'gltf') {
+                            setExportIndexMode('indexed');
+                          }
+                        }}
+                      >
+                        <SelectTrigger id="export-format" className="h-8 text-xs">
+                          <div className="flex items-center gap-2">
+                            <span className={exportDirty[exportFormat] ? 'text-blue-600' : 'text-transparent'}>●</span>
+                            <span>{exportFormat}</span>
+                          </div>
+                        </SelectTrigger>
+                        <SelectContent>
+                          {showVtxExport ? (
+                            <SelectItem value="vtx">
+                              <span className="inline-flex items-center gap-2">
+                                <span className={exportDirty.vtx ? 'text-blue-600' : 'text-transparent'}>●</span>
+                                <span>vtx</span>
+                              </span>
+                            </SelectItem>
+                          ) : null}
+                          <SelectItem value="obj">
+                            <span className="inline-flex items-center gap-2">
+                              <span className={exportDirty.obj ? 'text-blue-600' : 'text-transparent'}>●</span>
+                              <span>obj</span>
+                            </span>
+                          </SelectItem>
+                          <SelectItem value="gltf">
+                            <span className="inline-flex items-center gap-2">
+                              <span className={exportDirty.gltf ? 'text-blue-600' : 'text-transparent'}>●</span>
+                              <span>gltf</span>
+                            </span>
+                          </SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    <div className="min-w-[140px]">
+                      <Label htmlFor="export-topology" className="text-xs">
+                        Topology
+                      </Label>
+                      <Select
+                        value={exportIndexMode}
+                        onValueChange={(value) => setExportIndexMode(value as GltfIndexMode)}
+                        disabled={exportFormat !== 'gltf'}
+                      >
+                        <SelectTrigger id="export-topology" className="h-8 text-xs">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="indexed">indexed</SelectItem>
+                          <SelectItem value="non-indexed">non-indexed</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    <Button variant="outline" size="sm" onClick={handleDownloadExport} disabled={!canExport}>
+                      Download
+                    </Button>
+                    <Button variant="outline" size="sm" onClick={handleCopyExport} disabled={!canExport}>
+                      Copy
+                    </Button>
+                  </div>
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader className="p-3 pb-2">
+                  <CardTitle className="text-sm">Convert</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-2 p-3 pt-0">
+                  <div className="flex items-end gap-2">
+                    <div className="min-w-[130px]">
+                      <Label htmlFor="convert-target" className="text-xs">
+                        Convert Editor To
+                      </Label>
+                      <Select value={convertTargetFormat} onValueChange={(value) => setConvertTargetFormat(value as ConvertTargetFormat)}>
+                        <SelectTrigger id="convert-target" className="h-8 text-xs">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="vtx">vtx</SelectItem>
+                          <SelectItem value="obj">obj</SelectItem>
+                          <SelectItem value="gltf">gltf</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <Button variant="outline" size="sm" onClick={() => void handleConvertEditor()} disabled={isReadingFile || isParsing}>
+                      Convert
+                    </Button>
+                  </div>
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader className="p-3 pb-2">
+                  <CardTitle className="text-sm">Editor</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-2 p-3 pt-0">
+                  <Label htmlFor="mesh-preview" className="text-xs">
+                    Editor
+                  </Label>
+                  {isLargeSourceDeferred ? (
+                    <Alert>
+                      <AlertTitle>Large File Mode</AlertTitle>
+                      <AlertDescription className="mt-2 space-y-2 text-xs">
+                        <p>Editor text is deferred to keep UI responsive. Parsing/export uses the loaded source text.</p>
+                        <Button variant="outline" size="sm" onClick={handleLoadFullEditor}>
+                          Load Full Editor
+                        </Button>
+                      </AlertDescription>
+                    </Alert>
+                  ) : (
+                    <Textarea
+                      id="mesh-preview"
+                      className="h-72 resize-none font-mono text-xs leading-5"
+                      value={editorText}
+                      onChange={(event) => setEditorText(event.target.value)}
+                    />
+                  )}
+                </CardContent>
+              </Card>
             </div>
+          </ScrollArea>
+        </aside>
 
-            <div>
-              <Label htmlFor="shading-select">Shading</Label>
-              <Select value={shading} onValueChange={(value) => setShading(value as ShadingMode)}>
-                <SelectTrigger id="shading-select">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="unlit">unlit</SelectItem>
-                  <SelectItem value="flat">flat</SelectItem>
-                  <SelectItem value="smooth">smooth</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
+        <section
+          className="relative min-w-0 flex-1 bg-muted/20 p-2"
+          onPointerDown={handleViewportPointerDown}
+          onPointerMove={handleViewportPointerMove}
+          onPointerUp={handleViewportPointerUp}
+          onPointerCancel={handleViewportPointerUp}
+          onDoubleClick={handleViewportDoubleClick}
+        >
+          <div className="relative h-full w-full">
+            <MeshViewport
+              mesh={meshVisible ? result?.mesh ?? null : null}
+              diagnostics={diagnostics}
+              projection={projection}
+              culling={culling}
+              handedness={handedness}
+              winding={winding}
+              shading={shading}
+              colorMode={colorMode}
+              solidColor={solidColor}
+              debugWireframe={debugWireframe}
+              debugShowVertexIndices={debugShowVertexIndices}
+              debugShowFaceIndices={debugShowFaceIndices}
+              debugHighlightOrphans={debugHighlightOrphans}
+              debugHighlightDegenerates={debugHighlightDegenerates}
+              rotationX={rotationX}
+              rotationY={rotationY}
+              cameraRadiusScale={cameraRadiusScale}
+            />
 
-            <div>
-              <Label htmlFor="color-mode-select">Color Mode</Label>
-              <Select value={colorMode} onValueChange={(value) => setColorMode(value as ColorMode)}>
-                <SelectTrigger id="color-mode-select">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="per-vertex" disabled={!hasVertexColor}>
-                    per-vertex
-                  </SelectItem>
-                  <SelectItem value="normals" disabled={!hasNormals}>
-                    normals-as-color
-                  </SelectItem>
-                  <SelectItem value="solid">solid</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div>
-              <Label htmlFor="solid-color-preset">Solid Color</Label>
-              <div className="mt-1 flex items-center gap-2">
-                <Select value={solidColorPreset} onValueChange={handleSolidColorPresetChange} disabled={colorMode !== 'solid'}>
-                  <SelectTrigger id="solid-color-preset" className="w-[150px]">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {SOLID_COLOR_PRESETS.map((preset) => (
-                      <SelectItem key={preset.id} value={preset.id}>
-                        {preset.label}
-                      </SelectItem>
-                    ))}
-                    <SelectItem value="custom">custom</SelectItem>
-                  </SelectContent>
-                </Select>
-                <Input
-                  id="solid-color"
-                  type="color"
-                  aria-label="Solid Color Picker"
-                  value={solidColor}
-                  onChange={(event) => handleSolidColorChange(event.target.value)}
-                  disabled={colorMode !== 'solid'}
-                  className="h-10 w-14 p-1"
-                />
-              </div>
-              {colorMode !== 'solid' ? <p className="mt-1 text-xs text-muted-foreground">Available only in solid mode.</p> : null}
-            </div>
-
-            <div className="col-span-2">
-              <Label>Debug Panel</Label>
-              <div className="mt-1 flex flex-wrap gap-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={debugWireframe ? 'default' : 'outline'}
-                  aria-pressed={debugWireframe}
-                  onClick={() => setDebugWireframe((value) => !value)}
-                >
-                  Wireframe overlay
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={debugShowVertexIndices ? 'default' : 'outline'}
-                  aria-pressed={debugShowVertexIndices}
-                  onClick={() => setDebugShowVertexIndices((value) => !value)}
-                >
-                  Show vertex indices
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={debugShowFaceIndices ? 'default' : 'outline'}
-                  aria-pressed={debugShowFaceIndices}
-                  disabled={!hasIndexedFaces}
-                  onClick={() => setDebugShowFaceIndices((value) => !value)}
-                >
-                  Show face indices
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={debugHighlightOrphans ? 'default' : 'outline'}
-                  aria-pressed={debugHighlightOrphans}
-                  onClick={() => setDebugHighlightOrphans((value) => !value)}
-                >
-                  Highlight orphan vertices
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={debugHighlightDegenerates ? 'default' : 'outline'}
-                  aria-pressed={debugHighlightDegenerates}
-                  onClick={() => setDebugHighlightDegenerates((value) => !value)}
-                >
-                  Highlight degenerate faces
-                </Button>
-              </div>
-            </div>
-
-            <div>
-              <Label htmlFor="culling-select">Culling</Label>
-              <Select value={culling} onValueChange={(value) => setCulling(value as CullingMode)}>
-                <SelectTrigger id="culling-select">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">none</SelectItem>
-                  <SelectItem value="back">back</SelectItem>
-                  <SelectItem value="front">front</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div>
-              <Label htmlFor="handedness-select">Handedness</Label>
-              <Select value={handedness} onValueChange={(value) => setHandedness(value as HandednessMode)}>
-                <SelectTrigger id="handedness-select">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="right-handed">right-handed</SelectItem>
-                  <SelectItem value="left-handed">left-handed</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div>
-              <Label htmlFor="winding-select">Winding</Label>
-              <Select value={winding} onValueChange={(value) => setWinding(value as WindingMode)}>
-                <SelectTrigger id="winding-select">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="CCW">CCW</SelectItem>
-                  <SelectItem value="CW">CW</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div>
-              <Label htmlFor="viewport-width">Canvas size (requested)</Label>
+            <div
+              data-viewport-control="true"
+              className="absolute bottom-3 left-1/2 z-20 w-[300px] -translate-x-1/2 rounded-md border border-border bg-card/70 p-2 shadow"
+            >
               <div className="flex items-center gap-2">
-                <Input
-                  id="viewport-width"
-                  type="number"
-                  className="w-24"
-                  value={widthInput}
-                  onChange={(e) => handleViewportWidthChange(e.target.value)}
-                  onBlur={() => setWidthInput(String(width))}
+                <input
+                  type="range"
+                  min={-180}
+                  max={180}
+                  step={1}
+                  value={rotationY}
+                  onChange={(e) => setRotationY(wrapRotationY(Number(e.target.value)))}
+                  className="min-w-0 flex-1"
                 />
-                <span>x</span>
-                <Input
-                  id="viewport-height"
-                  type="number"
-                  className="w-24"
-                  value={heightInput}
-                  onChange={(e) => handleViewportHeightChange(e.target.value)}
-                  onBlur={() => setHeightInput(String(height))}
-                />
-              </div>
-              <div className="mt-2 flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={viewportRatioLocked ? 'default' : 'outline'}
-                  aria-label="Ratio lock"
-                  aria-pressed={viewportRatioLocked}
-                  onClick={handleViewportRatioLockToggle}
-                >
-                  Ratio lock {viewportRatioLocked ? 'on' : 'off'}
-                </Button>
-                <Label htmlFor="viewport-ratio" className="text-xs">
-                  Ratio (W:H)
-                </Label>
-                <Input
-                  id="viewport-ratio"
-                  type="text"
-                  className={`h-8 w-24 ${viewportRatioError ? 'border-red-500 focus-visible:ring-red-500' : ''}`}
-                  value={viewportRatioInput}
-                  onChange={(event) => handleViewportRatioChange(event.target.value)}
-                />
-              </div>
-              <p className="mt-1 text-xs text-muted-foreground">
-                Rendered: {renderedViewportWidth} x {renderedViewportHeight}
-                {viewportIsClamped ? ' (clamped to column width)' : ''}
-              </p>
-              {viewportSizeError ? <p className="mt-1 text-xs text-red-600">{viewportSizeError}</p> : null}
-              {viewportRatioError ? <p className="mt-1 text-xs text-red-600">{viewportRatioError}</p> : null}
-            </div>
-
-            <div className="col-span-2">
-              <div className="mb-1 flex items-center justify-between">
-                <Label htmlFor="rotation-y">Y Rotation (deg)</Label>
                 <Input
                   id="rotation-y"
-                  type="number"
-                  min={ROTATION_Y_MIN}
-                  max={ROTATION_Y_MAX}
+                  type="text"
+                  inputMode="decimal"
                   step={1}
-                  value={rotationY}
-                  onChange={(e) => {
-                    const parsed = Number(e.target.value);
-                    if (!Number.isFinite(parsed)) {
-                      return;
-                    }
-                    setRotationY(Math.max(ROTATION_Y_MIN, Math.min(ROTATION_Y_MAX, parsed)));
-                  }}
-                  className="h-8 w-24"
+                  value={rotationYInput}
+                  onChange={(e) => handleRotationYInputChange(e.target.value)}
+                  onBlur={handleRotationYBlur}
+                  className="no-spinner h-7 w-[4em] px-0 text-right text-xs tabular-nums"
                 />
-              </div>
-              <div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
-                <span>{ROTATION_Y_MIN}</span>
-                <input
-                  type="range"
-                  min={ROTATION_Y_MIN}
-                  max={ROTATION_Y_MAX}
-                  step={1}
-                  value={rotationY}
-                  onChange={(e) => setRotationY(Number(e.target.value))}
-                  className="w-full"
-                />
-                <span>{ROTATION_Y_MAX}</span>
               </div>
             </div>
 
-            <div className="col-span-2">
-              <div className="mb-1 flex items-center justify-between">
-                <Label htmlFor="rotation-x">X Rotation (deg)</Label>
+            <div
+              data-viewport-control="true"
+              className="absolute left-3 top-1/2 z-20 w-[78px] -translate-y-1/2 rounded-md border border-border bg-card/70 p-2 shadow"
+            >
+              <div className="flex flex-col items-center gap-2">
+                <div className="flex h-32 items-center">
+                  <input
+                    type="range"
+                    min={ROTATION_X_MIN}
+                    max={ROTATION_X_MAX}
+                    step={1}
+                    value={rotationX}
+                    onChange={(e) => setRotationX(clampRotationX(Number(e.target.value)))}
+                    className="w-28 -rotate-90"
+                  />
+                </div>
                 <Input
                   id="rotation-x"
-                  type="number"
-                  min={ROTATION_X_MIN}
-                  max={ROTATION_X_MAX}
+                  type="text"
+                  inputMode="decimal"
                   step={1}
-                  value={rotationX}
-                  onChange={(e) => {
-                    const parsed = Number(e.target.value);
-                    if (!Number.isFinite(parsed)) {
-                      return;
-                    }
-                    setRotationX(Math.max(ROTATION_X_MIN, Math.min(ROTATION_X_MAX, parsed)));
-                  }}
-                  className="h-8 w-24"
+                  value={rotationXInput}
+                  onChange={(e) => handleRotationXInputChange(e.target.value)}
+                  onBlur={handleRotationXBlur}
+                  className="no-spinner h-7 w-[4ch] px-0 text-right text-xs tabular-nums"
                 />
-              </div>
-              <div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
-                <span>{ROTATION_X_MIN}</span>
-                <input
-                  type="range"
-                  min={ROTATION_X_MIN}
-                  max={ROTATION_X_MAX}
-                  step={1}
-                  value={rotationX}
-                  onChange={(e) => setRotationX(Number(e.target.value))}
-                  className="w-full"
-                />
-                <span>{ROTATION_X_MAX}</span>
               </div>
             </div>
 
-            <div className="col-span-2">
-              <div className="mb-1 flex items-center justify-between">
-                <Label htmlFor="camera-radius">Camera radius (x)</Label>
+            <div
+              data-viewport-control="true"
+              className="absolute right-3 top-3 z-20 rounded-md border border-border bg-card/70 p-1.5 shadow"
+            >
+              <div className="flex items-center gap-1">
+                <span
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => adjustZoomPercentByStep(-1)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      adjustZoomPercentByStep(-1);
+                    }
+                  }}
+                  aria-label="Zoom out"
+                  className="inline-flex h-6 w-6 cursor-pointer select-none items-center justify-center text-muted-foreground hover:text-foreground"
+                >
+                  <ZoomOut className="h-4 w-4" />
+                </span>
+                <input
+                  type="range"
+                  min={radiusToZoomPercent(CAMERA_RADIUS_MAX)}
+                  max={radiusToZoomPercent(CAMERA_RADIUS_MIN)}
+                  step={1}
+                  value={radiusToZoomPercent(cameraRadiusScale)}
+                  onChange={(e) => handleCameraRadiusSliderChange(e.target.value)}
+                  className="w-24"
+                />
+                <span
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => adjustZoomPercentByStep(1)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      adjustZoomPercentByStep(1);
+                    }
+                  }}
+                  aria-label="Zoom in"
+                  className="inline-flex h-6 w-6 cursor-pointer select-none items-center justify-center text-muted-foreground hover:text-foreground"
+                >
+                  <ZoomIn className="h-4 w-4" />
+                </span>
                 <Input
-                  id="camera-radius"
-                  type="number"
-                  min={CAMERA_RADIUS_MIN}
-                  max={CAMERA_RADIUS_MAX}
-                  step={0.05}
+                  id="camera-zoom"
+                  type="text"
+                  inputMode="decimal"
                   value={cameraRadiusInput}
                   onChange={(e) => handleCameraRadiusChange(e.target.value)}
-                  className={`h-8 w-24 ${cameraRadiusError ? 'border-red-500 focus-visible:ring-red-500' : ''}`}
+                  onBlur={handleCameraRadiusBlur}
+                  className={`h-7 w-[4em] px-0 text-right text-xs tabular-nums ${cameraRadiusError ? 'border-red-500 focus-visible:ring-red-500' : ''}`}
                 />
+                <span className="text-xs text-muted-foreground">%</span>
               </div>
-              <div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
-                <span>{CAMERA_RADIUS_MIN}</span>
-                <input
-                  type="range"
-                  min={CAMERA_RADIUS_MIN}
-                  max={CAMERA_RADIUS_MAX}
-                  step={0.05}
-                  value={cameraRadiusScale}
-                  onChange={(e) => handleCameraRadiusSliderChange(e.target.value)}
-                  className="w-full"
-                />
-                <span>{CAMERA_RADIUS_MAX}</span>
-              </div>
-              {cameraRadiusError ? <p className="mt-1 text-xs text-red-600">{cameraRadiusError}</p> : null}
+              {cameraRadiusError ? <p className="mt-1 max-w-[120px] text-xs text-red-600">{cameraRadiusError}</p> : null}
             </div>
+
+            {statusPanelOpen ? (
+              <Card className="absolute right-3 top-3 z-20 w-[380px] max-w-[90vw] border shadow-lg">
+                <CardHeader className="space-y-1 p-3 pb-2">
+                  <CardTitle className="text-sm">Status and Diagnostics</CardTitle>
+                  <CardDescription className="text-xs">Collapsed by default; open when needed.</CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-2 p-3 pt-0 text-xs">
+                  <Alert variant={statusIsError ? 'destructive' : 'default'}>
+                    <AlertTitle className="flex flex-wrap items-center justify-between gap-2">
+                      <span>Status</span>
+                      <Badge variant={statusIsError ? 'destructive' : 'secondary'}>{statusNote}</Badge>
+                    </AlertTitle>
+                    <AlertDescription className="mt-2 flex flex-wrap gap-2">
+                      <Badge
+                        variant="outline"
+                        className={errorCount > 0 ? 'border-red-500 bg-red-50 text-red-700' : 'text-muted-foreground'}
+                      >
+                        Errors: {errorCount}
+                      </Badge>
+                      <Badge
+                        variant="outline"
+                        className={warningCount > 0 ? 'border-yellow-500 bg-yellow-50 text-yellow-700' : 'text-muted-foreground'}
+                      >
+                        Warnings: {warningCount}
+                      </Badge>
+                      <Badge variant="outline">File: {selectedFileName}</Badge>
+                      <Badge variant="outline">Source: {FORMAT_LABEL[sourceFormat]}</Badge>
+                      <Badge
+                        variant="outline"
+                        className={unsavedTargets.length > 0 ? 'border-blue-500 bg-blue-50 text-blue-700' : 'text-muted-foreground'}
+                      >
+                        Unsaved: {unsavedSummary}
+                      </Badge>
+                      {isReadingFile ? <Badge variant="outline">Reading: {fileLoadProgress}%</Badge> : null}
+                      {isParsing ? (
+                        <Badge variant="outline">
+                          Parsing: {parseProgress}% ({formatParseStage(parseProgressStage)})
+                        </Badge>
+                      ) : null}
+                    </AlertDescription>
+                  </Alert>
+
+                  <Separator />
+
+                  <ScrollArea className="h-[280px] pr-3">
+                    {diagnostics.length === 0 ? (
+                      <Alert>
+                        <AlertDescription>No diagnostics.</AlertDescription>
+                      </Alert>
+                    ) : (
+                      <ul className="space-y-1">
+                        {diagnostics.map((diag, index) => (
+                          <li key={`${diag.code}-${diag.line}-${index}`} className="rounded border border-border p-2">
+                            <div className="mb-1 flex flex-wrap items-center gap-2">
+                              <Badge variant={diag.severity === 'error' ? 'destructive' : 'outline'}>{diag.severity}</Badge>
+                              <Badge variant="secondary">{diag.code}</Badge>
+                              <span>line {diag.line}</span>
+                            </div>
+                            <p>{diag.message}</p>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </ScrollArea>
+                </CardContent>
+              </Card>
+            ) : null}
           </div>
+        </section>
 
-          <Alert variant={statusIsError ? 'destructive' : 'default'}>
-            <AlertTitle className="flex flex-wrap items-center justify-between gap-2">
-              <span>Status</span>
-              <Badge variant={statusIsError ? 'destructive' : 'secondary'}>{statusNote}</Badge>
-            </AlertTitle>
-            <AlertDescription className="mt-2 flex flex-wrap gap-2">
-              <Badge variant={errorCount > 0 ? 'destructive' : 'secondary'}>Errors: {errorCount}</Badge>
-              <Badge variant={warningCount > 0 ? 'outline' : 'secondary'}>Warnings: {warningCount}</Badge>
-              {isReadingFile ? <Badge variant="outline">Reading: {fileLoadProgress}%</Badge> : null}
-              {isParsing ? (
-                <Badge variant="outline">
-                  Parsing: {parseProgress}% ({formatParseStage(parseProgressStage)})
-                </Badge>
-              ) : null}
-              <Badge variant="outline">File: {selectedFileName}</Badge>
-              <Badge variant={unsavedTargets.length > 0 ? 'destructive' : 'secondary'}>Unsaved changes: {unsavedSummary}</Badge>
-            </AlertDescription>
-          </Alert>
-        </CardContent>
-      </Card>
-
-      <section className="min-w-0 space-y-4 lg:col-span-7" ref={viewportColumnRef}>
-        <MeshViewport
-          mesh={meshVisible ? result?.mesh ?? null : null}
-          diagnostics={diagnostics}
-          width={renderedViewportWidth}
-          height={renderedViewportHeight}
-          projection={projection}
-          culling={culling}
-          handedness={handedness}
-          winding={winding}
-          shading={shading}
-          colorMode={colorMode}
-          solidColor={solidColor}
-          debugWireframe={debugWireframe}
-          debugShowVertexIndices={debugShowVertexIndices}
-          debugShowFaceIndices={debugShowFaceIndices}
-          debugHighlightOrphans={debugHighlightOrphans}
-          debugHighlightDegenerates={debugHighlightDegenerates}
-          rotationX={rotationX}
-          rotationY={rotationY}
-          cameraRadiusScale={cameraRadiusScale}
-          fitRequestKey={fitRequestKey}
-        />
-
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-sm">Diagnostics</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="mb-2 flex items-center gap-2 text-xs">
-              <Badge variant={errorCount > 0 ? 'destructive' : 'secondary'}>{errorCount} errors</Badge>
-              <Badge variant={warningCount > 0 ? 'outline' : 'secondary'}>{warningCount} warnings</Badge>
+        <Sidebar
+          side="right"
+          variant="sidebar"
+          collapsible="icon"
+          className="top-10 h-[calc(100svh-2.5rem)] border-l border-sidebar-border"
+        >
+          <SidebarHeader className="border-b border-sidebar-border p-2">
+            <div className="flex items-center justify-between">
+              <h2 className="text-xs font-semibold group-data-[collapsible=icon]:hidden">Options</h2>
+              <span className="hidden h-7 w-7 items-center justify-center text-sidebar-foreground/70 group-data-[collapsible=icon]:inline-flex">
+                <SlidersHorizontal className="h-4 w-4" />
+                <span className="sr-only">Options</span>
+              </span>
+              <SidebarTrigger
+                className="h-7 w-7"
+                aria-label={optionsPanelOpen ? 'Collapse options sidebar' : 'Expand options sidebar'}
+              />
             </div>
-            <Separator className="mb-3" />
-            <ScrollArea className="h-[420px] pr-3 text-xs">
-              {diagnostics.length === 0 ? (
-                <Alert>
-                  <AlertDescription>No diagnostics.</AlertDescription>
-                </Alert>
-              ) : (
-                <ul className="space-y-1">
-                  {diagnostics.map((diag, index) => (
-                    <li key={`${diag.code}-${diag.line}-${index}`} className="rounded border border-border p-2">
-                      <div className="mb-1 flex flex-wrap items-center gap-2">
-                        <Badge variant={diag.severity === 'error' ? 'destructive' : 'outline'}>{diag.severity}</Badge>
-                        <Badge variant="secondary">{diag.code}</Badge>
-                        <span>line {diag.line}</span>
+          </SidebarHeader>
+
+          <SidebarContent>
+            <ScrollArea className="h-full">
+              <div className="space-y-3 p-3 text-xs group-data-[collapsible=icon]:px-2">
+                {renderOptionSection({
+                  groupLabel: 'Projection',
+                  groupIcon: Eye,
+                  value: projection,
+                  onValueChange: (value) => setProjection(value as ProjectionMode),
+                  options: projectionOptions
+                })}
+
+                {renderOptionSection({
+                  groupLabel: 'Shading',
+                  groupIcon: Sun,
+                  value: shading,
+                  onValueChange: (value) => setShading(value as ShadingMode),
+                  options: shadingOptions
+                })}
+
+                {renderOptionSection({
+                  groupLabel: 'Culling',
+                  groupIcon: Shield,
+                  value: culling,
+                  onValueChange: (value) => setCulling(value as CullingMode),
+                  options: cullingOptions
+                })}
+
+                {renderOptionSection({
+                  groupLabel: 'Handedness',
+                  groupIcon: ArrowLeftRight,
+                  value: handedness,
+                  onValueChange: (value) => setHandedness(value as HandednessMode),
+                  options: handednessOptions
+                })}
+
+                {renderOptionSection({
+                  groupLabel: 'Winding',
+                  groupIcon: RotateCcw,
+                  value: winding,
+                  onValueChange: (value) => setWinding(value as WindingMode),
+                  options: windingOptions
+                })}
+
+                {renderOptionSection({
+                  groupLabel: 'Color Mode',
+                  groupIcon: Palette,
+                  value: colorMode,
+                  onValueChange: (value) => setColorMode(value as ColorMode),
+                  options: colorModeOptions
+                })}
+
+                {colorMode === 'solid' ? (
+                  <div className={optionsPanelOpen ? 'space-y-1' : 'space-y-2'}>
+                    {optionsPanelOpen ? (
+                      <div className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
+                        <Pipette className="h-3.5 w-3.5" />
+                        <span>Solid Color</span>
                       </div>
-                      <p>{diag.message}</p>
-                    </li>
-                  ))}
-                </ul>
-              )}
+                    ) : null}
+
+                    <div className={`flex items-center ${optionsPanelOpen ? 'justify-start flex-nowrap gap-0 overflow-x-auto' : 'flex-col justify-center gap-0'}`}>
+                      <ToggleGroup
+                        type="single"
+                        value={solidColorPreset === 'custom' ? '' : solidColorPreset}
+                        onValueChange={(value) => {
+                          if (!value) {
+                            return;
+                          }
+                          handleSolidColorPresetChange(value);
+                        }}
+                        className={optionsPanelOpen ? 'justify-start gap-0 flex-nowrap' : 'flex-col items-center gap-0'}
+                      >
+                        {SOLID_COLOR_PRESETS.map((preset) => {
+                          const swatch = (
+                            <ToggleGroupItem
+                              key={preset.id}
+                              value={preset.id}
+                              size="sm"
+                              variant="outline"
+                              aria-label={`Solid color ${preset.label}`}
+                              className={`${optionsPanelOpen ? 'h-9 w-9' : 'h-8 w-8'} p-0 rounded-none data-[state=on]:ring-2 data-[state=on]:ring-blue-500 data-[state=on]:border-blue-500 data-[state=on]:relative data-[state=on]:z-10 ${
+                                optionsPanelOpen
+                                  ? 'first:rounded-l-md border-l-0 first:border-l'
+                                  : 'first:rounded-t-md last:rounded-b-md border-t-0 first:border-t border-l border-r'
+                              }`}
+                              style={{ backgroundColor: preset.color }}
+                            />
+                          );
+                          if (optionsPanelOpen) {
+                            return swatch;
+                          }
+                          return (
+                            <Tooltip key={preset.id}>
+                              <TooltipTrigger asChild>{swatch}</TooltipTrigger>
+                              <TooltipContent side="left">{`Solid color: ${preset.label}`}</TooltipContent>
+                            </Tooltip>
+                          );
+                        })}
+                      </ToggleGroup>
+
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            aria-label="Open custom solid color picker"
+                            onClick={() => {
+                              solidColorInputRef.current?.click();
+                            }}
+                            className={`${optionsPanelOpen ? 'h-9 w-9' : 'h-8 w-8'} rounded-none bg-background p-0 hover:bg-background ${
+                              optionsPanelOpen
+                                ? 'rounded-r-md border-l-0'
+                                : 'rounded-b-md border-t-0 border-l border-r'
+                            } ${solidColorPreset === 'custom' ? 'ring-2 ring-blue-500 border-blue-500 relative z-10' : ''}`}
+                            style={{ color: solidColor }}
+                          >
+                            <Pipette className="h-4 w-4" />
+                          </Button>
+                        </TooltipTrigger>
+                        {!optionsPanelOpen ? <TooltipContent side="left">Solid color picker</TooltipContent> : null}
+                      </Tooltip>
+                      <Input
+                        ref={solidColorInputRef}
+                        id="solid-color"
+                        type="color"
+                        aria-label="Solid Color Picker"
+                        value={solidColor}
+                        onChange={(event) => handleSolidColorChange(event.target.value)}
+                        className="sr-only"
+                      />
+                    </div>
+                  </div>
+                ) : null}
+
+                <SidebarSeparator />
+
+                <div className={optionsPanelOpen ? 'space-y-1' : 'space-y-2'}>
+                  {optionsPanelOpen ? (
+                    <div className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
+                      <Bug className="h-3.5 w-3.5" />
+                      <span>Debug</span>
+                    </div>
+                  ) : null}
+
+                  <ToggleGroup
+                    type="multiple"
+                    value={debugGroupValue}
+                    onValueChange={(values) => {
+                      const next = new Set(values);
+                      setDebugWireframe(next.has('wireframe'));
+                      setDebugShowVertexIndices(next.has('vertex'));
+                      setDebugShowFaceIndices(next.has('face') && hasIndexedFaces);
+                      setDebugHighlightOrphans(next.has('orphans'));
+                      setDebugHighlightDegenerates(next.has('degenerates'));
+                    }}
+                    className={optionsPanelOpen ? 'justify-start flex-wrap gap-0' : 'flex-col items-center gap-0'}
+                  >
+                    {[
+                      { value: 'wireframe', label: 'Wireframe', icon: Grid3x3, disabled: false },
+                      { value: 'vertex', label: 'Vertex Labels', icon: Circle, disabled: false },
+                      { value: 'face', label: 'Face Labels', icon: Triangle, disabled: !hasIndexedFaces },
+                      { value: 'orphans', label: 'Orphans', icon: Focus, disabled: false },
+                      { value: 'degenerates', label: 'Degenerates', icon: TriangleAlert, disabled: false }
+                    ].map((option) => {
+                      const Icon = option.icon;
+                      const item = (
+                        <ToggleGroupItem
+                          key={option.value}
+                          value={option.value}
+                          size="sm"
+                          variant="outline"
+                          aria-label={`Debug ${option.label}`}
+                          disabled={option.disabled}
+                          className={`rounded-none ${
+                            optionsPanelOpen
+                              ? 'first:rounded-l-md last:rounded-r-md border-l-0 first:border-l justify-start data-[state=on]:bg-primary data-[state=on]:text-primary-foreground data-[state=on]:border-primary data-[state=off]:bg-background data-[state=off]:text-foreground'
+                              : `first:rounded-t-md last:rounded-b-md border-t-0 first:border-t border-l border-r h-8 w-8 p-0 justify-center ${
+                                  debugGroupValue.includes(option.value)
+                                    ? 'bg-blue-600 text-white ring-2 ring-blue-500 border-blue-500 relative z-10 hover:bg-blue-600 hover:text-white'
+                                    : 'bg-background text-foreground hover:bg-background hover:text-foreground'
+                                }`
+                          }`}
+                        >
+                          {optionsPanelOpen ? <span>{option.label}</span> : <Icon className="h-4 w-4" />}
+                        </ToggleGroupItem>
+                      );
+
+                      if (optionsPanelOpen) {
+                        return item;
+                      }
+                      return (
+                        <Tooltip key={option.value}>
+                          <TooltipTrigger asChild>{item}</TooltipTrigger>
+                          <TooltipContent side="left">{`Debug: ${option.label}`}</TooltipContent>
+                        </Tooltip>
+                      );
+                    })}
+                  </ToggleGroup>
+                </div>
+              </div>
             </ScrollArea>
-          </CardContent>
-        </Card>
-      </section>
-    </main>
+          </SidebarContent>
+        </Sidebar>
+      </div>
+      </SidebarProvider>
+    </div>
   );
 }

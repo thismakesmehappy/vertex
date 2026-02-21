@@ -1,4 +1,4 @@
-import { Canvas, useThree } from '@react-three/fiber';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Html } from '@react-three/drei';
 import { useEffect, useMemo, useRef } from 'react';
 import {
@@ -14,6 +14,7 @@ import {
   Quaternion,
   Vector3,
   BackSide,
+  DirectionalLight as ThreeDirectionalLight,
   OrthographicCamera,
   PerspectiveCamera
 } from 'three';
@@ -30,8 +31,6 @@ type ColorMode = 'solid' | 'per-vertex' | 'normals';
 type MeshViewportProps = {
   mesh: MeshData | null;
   diagnostics: Diagnostic[];
-  width: number;
-  height: number;
   projection: ProjectionMode;
   culling: CullingMode;
   handedness: HandednessMode;
@@ -47,7 +46,6 @@ type MeshViewportProps = {
   rotationX: number;
   rotationY: number;
   cameraRadiusScale: number;
-  fitRequestKey: number;
 };
 
 type RenderData = {
@@ -62,6 +60,8 @@ type RenderData = {
   center: Vector3;
   radius: number;
 };
+
+const HTML_OVERLAY_Z_INDEX_RANGE: [number, number] = [10, 0];
 
 function getAttributeOffset(mesh: MeshData, name: string): number {
   let cursor = 0;
@@ -301,15 +301,13 @@ function OrbitCamera({
   radius,
   rotationX,
   rotationY,
-  cameraRadiusScale,
-  fitRequestKey
+  cameraRadiusScale
 }: {
   center: Vector3;
   radius: number;
   rotationX: number;
   rotationY: number;
   cameraRadiusScale: number;
-  fitRequestKey: number;
 }): null {
   const { camera, size } = useThree();
 
@@ -324,7 +322,12 @@ function OrbitCamera({
 
     if (camera instanceof PerspectiveCamera) {
       const fovRadians = MathUtils.degToRad(camera.fov || 50);
-      const fitDistance = paddedRadius / Math.sin(Math.max(fovRadians / 2, 0.01));
+      const aspect = size.width > 0 && size.height > 0 ? size.width / size.height : 1;
+      const halfVerticalFov = Math.max(fovRadians / 2, 0.01);
+      const halfHorizontalFov = Math.max(2 * Math.atan(Math.tan(halfVerticalFov) * Math.max(aspect, 0.01)) * 0.5, 0.01);
+      const fitDistanceVertical = paddedRadius / Math.sin(halfVerticalFov);
+      const fitDistanceHorizontal = paddedRadius / Math.sin(halfHorizontalFov);
+      const fitDistance = Math.max(fitDistanceVertical, fitDistanceHorizontal);
       const distance = fitDistance * orbitScale;
       camera.position.copy(center.clone().add(direction.multiplyScalar(distance)));
       camera.near = Math.max(0.01, distance - paddedRadius * 2.2);
@@ -336,20 +339,63 @@ function OrbitCamera({
 
     if (camera instanceof OrthographicCamera) {
       const aspect = size.width > 0 && size.height > 0 ? size.width / size.height : 1;
-      const orthoHalfHeight = paddedRadius * orbitScale;
+      const safeAspect = Math.max(aspect, 0.01);
+      const orthoHalfHeight = safeAspect < 1 ? (paddedRadius * orbitScale) / safeAspect : paddedRadius * orbitScale;
       camera.top = orthoHalfHeight;
       camera.bottom = -orthoHalfHeight;
-      camera.right = orthoHalfHeight * aspect;
-      camera.left = -orthoHalfHeight * aspect;
+      camera.right = orthoHalfHeight * safeAspect;
+      camera.left = -orthoHalfHeight * safeAspect;
       camera.near = 0.01;
       camera.far = Math.max(1000, paddedRadius * 60);
       camera.position.copy(center.clone().add(direction.multiplyScalar(paddedRadius * 3)));
       camera.lookAt(center);
       camera.updateProjectionMatrix();
     }
-  }, [camera, cameraRadiusScale, center, fitRequestKey, radius, rotationX, rotationY, size.height, size.width]);
+  }, [camera, cameraRadiusScale, center, radius, rotationX, rotationY, size.height, size.width]);
 
   return null;
+}
+
+function CameraRelativeDirectionalLight({
+  target,
+  offset,
+  intensity,
+  styleRev
+}: {
+  target: Vector3;
+  offset: [number, number, number];
+  intensity: number;
+  styleRev: string;
+}): JSX.Element {
+  const { camera, scene } = useThree();
+  const lightRef = useRef<ThreeDirectionalLight | null>(null);
+  const offsetVector = useMemo(() => new Vector3(offset[0], offset[1], offset[2]), [offset, styleRev]);
+  const worldOffset = useRef(new Vector3());
+
+  useEffect(() => {
+    const light = lightRef.current;
+    if (!light) {
+      return;
+    }
+    scene.add(light.target);
+    return () => {
+      scene.remove(light.target);
+    };
+  }, [scene]);
+
+  useFrame(() => {
+    const light = lightRef.current;
+    if (!light) {
+      return;
+    }
+
+    worldOffset.current.copy(offsetVector).applyQuaternion(camera.quaternion);
+    light.position.copy(camera.position).add(worldOffset.current);
+    light.target.position.copy(target);
+    light.target.updateMatrixWorld();
+  });
+
+  return <directionalLight ref={lightRef} intensity={intensity} />;
 }
 
 function AxisTicks({
@@ -491,6 +537,7 @@ function AxisLabelTag({
       position={position}
       center
       transform={false}
+      zIndexRange={HTML_OVERLAY_Z_INDEX_RANGE}
       occlude={occludeTargets && occludeTargets.length > 0 ? (occludeTargets as never) : false}
     >
       <div
@@ -740,6 +787,7 @@ function DebugIndexOverlay({
           position={entry.position}
           center
           transform={false}
+          zIndexRange={HTML_OVERLAY_Z_INDEX_RANGE}
           occlude={occludeTargets && occludeTargets.length > 0 ? (occludeTargets as never) : false}
         >
           <div
@@ -771,6 +819,7 @@ function DebugIndexOverlay({
           position={entry.position}
           center
           transform={false}
+          zIndexRange={HTML_OVERLAY_Z_INDEX_RANGE}
           occlude={occludeTargets && occludeTargets.length > 0 ? (occludeTargets as never) : false}
         >
           <div
@@ -961,7 +1010,13 @@ function DebugDegenerateFaces({
         </mesh>
       ))}
       {markerPositions.map((position, index) => (
-        <Html key={`deg-marker-${index}-${styleRev}`} position={position} center transform={false}>
+        <Html
+          key={`deg-marker-${index}-${styleRev}`}
+          position={position}
+          center
+          transform={false}
+          zIndexRange={HTML_OVERLAY_Z_INDEX_RANGE}
+        >
           <div
             style={{
               width: `${VIEWPORT_STYLE.debug.degenerateFaces.markerDiameterPx}px`,
@@ -991,8 +1046,7 @@ function MeshScene({
   debugHighlightDegenerates,
   rotationX,
   rotationY,
-  cameraRadiusScale,
-  fitRequestKey
+  cameraRadiusScale
 }: {
   renderData: RenderData;
   culling: CullingMode;
@@ -1006,7 +1060,6 @@ function MeshScene({
   rotationX: number;
   rotationY: number;
   cameraRadiusScale: number;
-  fitRequestKey: number;
 }): JSX.Element {
   const meshOccluderRef = useRef<ThreeMesh | null>(null);
   const styleRev = VIEWPORT_STYLE_REV;
@@ -1032,7 +1085,6 @@ function MeshScene({
         rotationX={rotationX}
         rotationY={rotationY}
         cameraRadiusScale={cameraRadiusScale}
-        fitRequestKey={fitRequestKey}
       />
       <PlaneGrid
         size={gridSize}
@@ -1077,7 +1129,12 @@ function MeshScene({
       {shading !== 'unlit' ? (
         <>
           <ambientLight intensity={VIEWPORT_STYLE.lighting.ambientIntensity} />
-          <directionalLight position={VIEWPORT_STYLE.lighting.directionalPosition} intensity={VIEWPORT_STYLE.lighting.directionalIntensity} />
+          <CameraRelativeDirectionalLight
+            target={renderData.center}
+            offset={VIEWPORT_STYLE.lighting.directionalPosition}
+            intensity={VIEWPORT_STYLE.lighting.directionalIntensity}
+            styleRev={styleRev}
+          />
         </>
       ) : null}
 
@@ -1169,8 +1226,6 @@ function supportsWebgl(): boolean {
 export function MeshViewport({
   mesh,
   diagnostics,
-  width,
-  height,
   projection,
   culling,
   handedness,
@@ -1185,8 +1240,7 @@ export function MeshViewport({
   debugHighlightDegenerates,
   rotationX,
   rotationY,
-  cameraRadiusScale,
-  fitRequestKey
+  cameraRadiusScale
 }: MeshViewportProps): JSX.Element {
   const renderData = useMemo(() => {
     if (!mesh) {
@@ -1223,8 +1277,7 @@ export function MeshViewport({
       data-debug-face-indices={debugShowFaceIndices ? 'on' : 'off'}
       data-debug-orphans={debugHighlightOrphans ? 'on' : 'off'}
       data-debug-degenerates={debugHighlightDegenerates ? 'on' : 'off'}
-      className="rounded-lg border border-border bg-muted p-3"
-      style={{ width: `${width}px`, height: `${height}px` }}
+      className="h-full w-full rounded-lg border border-border bg-muted p-2"
     >
       <div className="mb-2 text-xs text-muted-foreground">
         <p>Vertices: {mesh?.vertexRows.length ?? 0}</p>
@@ -1250,7 +1303,6 @@ export function MeshViewport({
             rotationX={rotationX}
             rotationY={rotationY}
             cameraRadiusScale={cameraRadiusScale}
-            fitRequestKey={fitRequestKey}
           />
         </Canvas>
       )}
