@@ -2,7 +2,7 @@ const greenHex = "#86efac";
 const redHex = "#fca5a5";
 const blueHex = "#93c5fd";
 const gridMajorHex = "#000";
-const gridMinorHex = "#e5e7eb";
+const gridMinorHex = "#999";
 const labelFontSize = 18;
 const labelFontWeight = 200;
 
@@ -92,8 +92,8 @@ export const VIEWPORT_STYLE = {
     centerLineOffsetMin: 0.001,
     centerLineOffsetScale: 0.0015,
     xz: {
-      majorColor: '#cbd5e1',
-      minorColor: '#e2e8f0',
+      majorColor: gridMajorHex,
+      minorColor: gridMinorHex,
       opacity: 0.58,
       lineWidth: 1,
       rotation: [0, 0, 0],

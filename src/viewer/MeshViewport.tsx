@@ -18,7 +18,7 @@ import {
   OrthographicCamera,
   PerspectiveCamera
 } from 'three';
-import type { Diagnostic, MeshData } from '../core/mesh/types';
+import type { MeshData } from '../core/mesh/types';
 import { VIEWPORT_STYLE, VIEWPORT_STYLE_REV } from './viewportStyle';
 
 type ProjectionMode = 'perspective' | 'orthographic';
@@ -30,7 +30,6 @@ type ColorMode = 'solid' | 'per-vertex' | 'normals';
 
 type MeshViewportProps = {
   mesh: MeshData | null;
-  diagnostics: Diagnostic[];
   projection: ProjectionMode;
   culling: CullingMode;
   handedness: HandednessMode;
@@ -359,17 +358,15 @@ function OrbitCamera({
 function CameraRelativeDirectionalLight({
   target,
   offset,
-  intensity,
-  styleRev
+  intensity
 }: {
   target: Vector3;
   offset: [number, number, number];
   intensity: number;
-  styleRev: string;
 }): JSX.Element {
   const { camera, scene } = useThree();
   const lightRef = useRef<ThreeDirectionalLight | null>(null);
-  const offsetVector = useMemo(() => new Vector3(offset[0], offset[1], offset[2]), [offset, styleRev]);
+  const offsetVector = useMemo(() => new Vector3(offset[0], offset[1], offset[2]), [offset]);
   const worldOffset = useRef(new Vector3());
 
   useEffect(() => {
@@ -400,12 +397,10 @@ function CameraRelativeDirectionalLight({
 
 function AxisTicks({
   extent,
-  divisions = 10,
-  styleRev
+  divisions = 10
 }: {
   extent: number;
   divisions?: number;
-  styleRev: string;
 }): JSX.Element {
   const { positions, colors } = useMemo(() => {
     const positionValues: number[] = [];
@@ -456,7 +451,7 @@ function AxisTicks({
       positions: new Float32Array(positionValues),
       colors: new Float32Array(colorValues)
     };
-  }, [divisions, extent, styleRev]);
+  }, [divisions, extent]);
 
   return (
     <lineSegments>
@@ -469,7 +464,7 @@ function AxisTicks({
   );
 }
 
-function AxisLines({ extent, styleRev }: { extent: number; styleRev: string }): JSX.Element {
+function AxisLines({ extent }: { extent: number }): JSX.Element {
   const { positions, colors } = useMemo(() => {
     const positionValues: number[] = [
       -extent,
@@ -503,7 +498,7 @@ function AxisLines({ extent, styleRev }: { extent: number; styleRev: string }): 
       positions: new Float32Array(positionValues),
       colors: new Float32Array(colorValues)
     };
-  }, [extent, styleRev]);
+  }, [extent]);
 
   return (
     <lineSegments>
@@ -634,8 +629,7 @@ function PlaneGrid({
   lineWidth,
   rotation,
   position,
-  skipOriginMajorLine,
-  styleRev
+  skipOriginMajorLine
 }: {
   size: number;
   divisions: number;
@@ -646,7 +640,6 @@ function PlaneGrid({
   rotation: [number, number, number];
   position: [number, number, number];
   skipOriginMajorLine: boolean;
-  styleRev: string;
 }): JSX.Element {
   const { positions, colors } = useMemo(() => {
     const positionValues: number[] = [];
@@ -687,7 +680,7 @@ function PlaneGrid({
       positions: new Float32Array(positionValues),
       colors: new Float32Array(colorValues)
     };
-  }, [divisions, majorColor, minorColor, size, skipOriginMajorLine, styleRev]);
+  }, [divisions, majorColor, minorColor, size, skipOriginMajorLine]);
 
   return (
     <lineSegments position={position} rotation={rotation}>
@@ -777,7 +770,7 @@ function DebugIndexOverlay({
     }
 
     return { vertexLabels: vertexEntries, faceLabels: faceEntries };
-  }, [renderData.center, renderData.positions, renderData.radius, renderData.triangles, showFaceLabels, showVertexLabels, styleRev]);
+  }, [renderData.center, renderData.positions, renderData.radius, renderData.triangles, showFaceLabels, showVertexLabels]);
 
   return (
     <>
@@ -851,12 +844,10 @@ function DebugIndexOverlay({
 
 function DebugOrphanVertices({
   positions,
-  orphanVertexIndices,
-  styleRev
+  orphanVertexIndices
 }: {
   positions: Float32Array;
   orphanVertexIndices: number[];
-  styleRev: string;
 }): JSX.Element | null {
   const buffer = useMemo(() => {
     if (orphanVertexIndices.length === 0) {
@@ -870,7 +861,7 @@ function DebugOrphanVertices({
       values[i * 3 + 2] = position[2];
     }
     return values;
-  }, [orphanVertexIndices, positions, styleRev]);
+  }, [orphanVertexIndices, positions]);
 
   if (!buffer) {
     return null;
@@ -984,7 +975,7 @@ function DebugDegenerateFaces({
       markerPositions: markerValues,
       lineRadius: resolvedLineRadius
     };
-  }, [center, degenerateFaceIndices, positions, radius, styleRev]);
+  }, [center, degenerateFaceIndices, positions, radius]);
 
   if (segments.length === 0 && markerPositions.length === 0) {
     return null;
@@ -1096,7 +1087,6 @@ function MeshScene({
         position={[0, -gridCenterOffset, 0]}
         rotation={VIEWPORT_STYLE.grids.xz.rotation}
         skipOriginMajorLine={VIEWPORT_STYLE.grids.xz.skipOriginMajorLine}
-        styleRev={styleRev}
       />
       <PlaneGrid
         size={gridSize}
@@ -1108,7 +1098,6 @@ function MeshScene({
         position={[0, 0, -gridCenterOffset]}
         rotation={VIEWPORT_STYLE.grids.xy.rotation}
         skipOriginMajorLine={VIEWPORT_STYLE.grids.xy.skipOriginMajorLine}
-        styleRev={styleRev}
       />
       <PlaneGrid
         size={gridSize}
@@ -1120,10 +1109,9 @@ function MeshScene({
         position={[-gridCenterOffset, 0, 0]}
         rotation={VIEWPORT_STYLE.grids.yz.rotation}
         skipOriginMajorLine={VIEWPORT_STYLE.grids.yz.skipOriginMajorLine}
-        styleRev={styleRev}
       />
-      <AxisLines extent={axisExtent} styleRev={styleRev} />
-      <AxisTicks extent={axisExtent} divisions={tickDivisions} styleRev={styleRev} />
+      <AxisLines extent={axisExtent} />
+      <AxisTicks extent={axisExtent} divisions={tickDivisions} />
       <AxisDirectionLabels extent={axisExtent} occludeTargets={occludeTargets} styleRev={styleRev} />
 
       {shading !== 'unlit' ? (
@@ -1133,7 +1121,6 @@ function MeshScene({
             target={renderData.center}
             offset={VIEWPORT_STYLE.lighting.directionalPosition}
             intensity={VIEWPORT_STYLE.lighting.directionalIntensity}
-            styleRev={styleRev}
           />
         </>
       ) : null}
@@ -1195,7 +1182,7 @@ function MeshScene({
       ) : null}
 
       {debugHighlightOrphans ? (
-        <DebugOrphanVertices positions={renderData.positions} orphanVertexIndices={renderData.orphanVertexIndices} styleRev={styleRev} />
+        <DebugOrphanVertices positions={renderData.positions} orphanVertexIndices={renderData.orphanVertexIndices} />
       ) : null}
       {debugHighlightDegenerates ? (
         <DebugDegenerateFaces
@@ -1225,7 +1212,6 @@ function supportsWebgl(): boolean {
 
 export function MeshViewport({
   mesh,
-  diagnostics,
   projection,
   culling,
   handedness,
@@ -1279,13 +1265,8 @@ export function MeshViewport({
       data-debug-degenerates={debugHighlightDegenerates ? 'on' : 'off'}
       className="h-full w-full rounded-lg border border-border bg-muted p-2"
     >
-      <div className="mb-2 text-xs text-muted-foreground">
-        <p>Vertices: {mesh?.vertexRows.length ?? 0}</p>
-        <p>Diagnostics: {diagnostics.length}</p>
-      </div>
-
       {fallbackText ? (
-        <div className="grid h-[calc(100%-2rem)] place-items-center rounded border border-dashed border-border bg-background text-xs text-muted-foreground">
+        <div className="grid h-full place-items-center rounded border border-dashed border-border bg-background text-xs text-muted-foreground">
           {fallbackText}
         </div>
       ) : (

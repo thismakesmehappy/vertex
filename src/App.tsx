@@ -14,8 +14,8 @@ import { Button } from './components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './components/ui/card';
 import { Input } from './components/ui/input';
 import { Label } from './components/ui/label';
+import { NativeSelect, NativeSelectOption } from './components/ui/native-select';
 import { ScrollArea } from './components/ui/scroll-area';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './components/ui/select';
 import { Separator } from './components/ui/separator';
 import {
   Sidebar,
@@ -26,6 +26,7 @@ import {
   SidebarTrigger,
   useSidebar
 } from './components/ui/sidebar';
+import { Toggle } from './components/ui/toggle';
 import { ToggleGroup, ToggleGroupItem } from './components/ui/toggle-group';
 import { Textarea } from './components/ui/textarea';
 import { Tooltip, TooltipContent, TooltipTrigger } from './components/ui/tooltip';
@@ -176,14 +177,6 @@ function formatRotationValue(value: number): string {
   return Number(value.toFixed(3)).toString();
 }
 
-function truncateToTwoDecimals(value: number): number {
-  return Math.trunc(value * 100) / 100;
-}
-
-function formatCameraRadiusValue(value: number): string {
-  return truncateToTwoDecimals(value).toFixed(2);
-}
-
 function formatZoomPercentValue(value: number): string {
   return Math.round(value).toString();
 }
@@ -211,12 +204,12 @@ function includesIgnoredDataWarnings(parsed: ParseResult): boolean {
   );
 }
 
-function SidebarOpenBridge(props: { onChange: (open: boolean) => void }): null {
+function SidebarOpenBridge({ onChange }: { onChange: (open: boolean) => void }): null {
   const { open } = useSidebar();
 
   useEffect(() => {
-    props.onChange(open);
-  }, [open, props.onChange]);
+    onChange(open);
+  }, [onChange, open]);
 
   return null;
 }
@@ -299,7 +292,7 @@ export function App(): JSX.Element {
       (structuredExportDirty || lastExportedKeys.gltf !== `${lastParsedSource}::${exportIndexMode}`)
   };
 
-  const diagnostics = result?.diagnostics ?? [];
+  const diagnostics = useMemo(() => result?.diagnostics ?? [], [result]);
   const hasIndexedFaces = useMemo(() => Boolean(result?.mesh.indices.length), [result]);
   const hasVertexColor = useMemo(() => meshSupportsVertexColor(result), [result]);
   const hasNormals = useMemo(() => meshSupportsNormals(result), [result]);
@@ -328,6 +321,7 @@ export function App(): JSX.Element {
   const parseRequestIdRef = useRef(0);
   const fileReaderRef = useRef<FileReader | null>(null);
   const loadRequestIdRef = useRef(0);
+  const fallbackFileInputRef = useRef<HTMLInputElement | null>(null);
   const solidColorInputRef = useRef<HTMLInputElement | null>(null);
   const dragRef = useRef<{ active: boolean; pointerId: number | null; x: number; y: number }>({
     active: false,
@@ -747,6 +741,15 @@ export function App(): JSX.Element {
       return;
     }
     await handleFileSelection(file, null);
+    event.target.value = '';
+  }
+
+  function handleOpenSourceFile(): void {
+    if (supportsFileHandleOpen) {
+      void handleOpenLiveFile();
+      return;
+    }
+    fallbackFileInputRef.current?.click();
   }
 
   async function handleOpenLiveFile(): Promise<void> {
@@ -1217,6 +1220,26 @@ export function App(): JSX.Element {
   }
 
   const canExport = !isReadingFile && !isParsing && meshVisible && Boolean(result);
+  const parseInputFormatOptions: Array<{ value: ParseInputFormat; label: string }> = [
+    { value: 'auto', label: 'Auto detect' },
+    { value: 'vtx', label: 'VTX' },
+    { value: 'obj', label: 'OBJ' },
+    { value: 'gltf', label: 'glTF' }
+  ];
+  const exportFormatOptions: Array<{ value: ExportFormat; label: string }> = [
+    ...(showVtxExport ? [{ value: 'vtx' as const, label: 'VTX' }] : []),
+    { value: 'obj', label: 'OBJ' },
+    { value: 'gltf', label: 'glTF' }
+  ];
+  const exportTopologyOptions: Array<{ value: GltfIndexMode; label: string }> = [
+    { value: 'indexed', label: 'Indexed' },
+    { value: 'non-indexed', label: 'Non-indexed' }
+  ];
+  const convertTargetOptions: Array<{ value: ConvertTargetFormat; label: string }> = [
+    { value: 'vtx', label: 'vtx' },
+    { value: 'obj', label: 'obj' },
+    { value: 'gltf', label: 'gltf' }
+  ];
 
   function handleCopyExport(): void {
     if (!canExport || !navigator.clipboard) {
@@ -1468,47 +1491,28 @@ export function App(): JSX.Element {
         <div className="flex min-h-0 flex-1 overflow-hidden">
         <aside className="w-[340px] shrink-0 border-r border-border bg-card">
           <ScrollArea className="h-full">
-            <div className="space-y-3 p-3 text-xs">
+            <div className="space-y-2 p-2.5 text-xs">
               <Card>
-                <CardHeader className="space-y-1 p-3 pb-2">
-                  <CardTitle className="text-sm">Files</CardTitle>
-                  <CardDescription className="text-xs">Compact file and parser workflow.</CardDescription>
+                <CardHeader className="space-y-1 p-3 pb-1.5">
+                  <CardTitle className="text-sm">Source</CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-2 p-3 pt-0">
-                  <Label htmlFor="mesh-file" className="text-xs">
-                    Mesh File
-                  </Label>
-                  {supportsFileHandleOpen ? (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="w-full justify-start"
-                      onClick={() => void handleOpenLiveFile()}
-                      disabled={isReadingFile || isParsing}
-                    >
-                      Open File
+                  <Input
+                    ref={fallbackFileInputRef}
+                    id="mesh-file"
+                    aria-label="Mesh File"
+                    type="file"
+                    accept=".vtx,.mesh,.obj,.gltf,.txt,text/plain,application/json,model/gltf+json"
+                    className="sr-only"
+                    disabled={isReadingFile || isParsing}
+                    onChange={(event) => {
+                      void handleFileInputChange(event);
+                    }}
+                  />
+                  <div className="flex flex-wrap items-center gap-1">
+                    <Button variant="outline" size="sm" onClick={handleOpenSourceFile} disabled={isReadingFile || isParsing}>
+                      Open
                     </Button>
-                  ) : (
-                    <Input
-                      id="mesh-file"
-                      type="file"
-                      accept=".vtx,.mesh,.obj,.gltf,.txt,text/plain,application/json,model/gltf+json"
-                      disabled={isReadingFile || isParsing}
-                      onChange={(event) => {
-                        void handleFileInputChange(event);
-                      }}
-                    />
-                  )}
-
-                  <p className="text-xs text-muted-foreground">Selected: {selectedFileName}</p>
-                  <p className="text-xs text-muted-foreground">
-                    Reload source: {liveFileHandle ? 'live file handle' : selectedFile ? 'file snapshot' : 'none'}
-                  </p>
-                  <a href="docs/vtx-format.html" target="_blank" rel="noreferrer" className="inline-block text-xs text-blue-700 underline">
-                    VTX format docs
-                  </a>
-
-                  <div className="grid grid-cols-2 gap-2">
                     {supportsFileHandleOpen ? (
                       <Button variant="outline" size="sm" onClick={() => void handleReload()} disabled={!liveFileHandle || isReadingFile}>
                         Reload
@@ -1529,48 +1533,53 @@ export function App(): JSX.Element {
                         Save As {sourceFileDirty ? <span className="text-blue-600">●</span> : null}
                       </Button>
                     ) : null}
-                    <Button variant="outline" size="sm" onClick={handleResetRenderSettings}>
-                      Reset View
-                    </Button>
                   </div>
+                  <p className="truncate text-xs text-muted-foreground">Selected: {selectedFileName}</p>
+                  <a href="docs/vtx-format.html" target="_blank" rel="noreferrer" className="inline-block text-xs text-blue-700 underline">
+                    VTX format docs
+                  </a>
+                </CardContent>
+              </Card>
 
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
+              <Card>
+                <CardHeader className="space-y-1 p-3 pb-1.5">
+                  <CardTitle className="text-sm">Parse</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-2 p-3 pt-0">
+                  <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-end gap-1">
+                    <div className="min-w-0 space-y-1">
                       <Label htmlFor="parse-input-format" className="text-xs">
-                        Input Format
+                        Input
                       </Label>
-                      <Select value={inputFormatMode} onValueChange={(value) => setInputFormatMode(value as ParseInputFormat)}>
-                        <SelectTrigger id="parse-input-format" className="h-8 text-xs">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="auto">auto</SelectItem>
-                          <SelectItem value="vtx">vtx</SelectItem>
-                          <SelectItem value="obj">obj</SelectItem>
-                          <SelectItem value="gltf">gltf</SelectItem>
-                        </SelectContent>
-                      </Select>
+                      <NativeSelect
+                        id="parse-input-format"
+                        value={inputFormatMode}
+                        disabled={isReadingFile || isParsing}
+                        onChange={(event) => setInputFormatMode(event.target.value as ParseInputFormat)}
+                        className="w-full"
+                      >
+                        {parseInputFormatOptions.map((option) => (
+                          <NativeSelectOption key={option.value} value={option.value}>
+                            {option.label}
+                          </NativeSelectOption>
+                        ))}
+                      </NativeSelect>
                     </div>
-                    <div>
-                      <Label htmlFor="parse-mode" className="text-xs">
-                        Parse Mode
-                      </Label>
-                      <Select value={parseMode} onValueChange={(value) => setParseMode(value as ParseMode)}>
-                        <SelectTrigger id="parse-mode" className="h-8 text-xs">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="manual">on action</SelectItem>
-                          <SelectItem value="auto">auto</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap gap-2">
+                    <Toggle
+                      size="sm"
+                      variant="outline"
+                      pressed={parseMode === 'auto'}
+                      aria-label="Toggle auto parse"
+                      onPressedChange={(pressed) => setParseMode(pressed ? 'auto' : 'manual')}
+                    >
+                      Auto
+                    </Toggle>
                     <Button variant="outline" size="sm" onClick={handleParseEditor} disabled={parseMode === 'auto' || isParsing || isReadingFile}>
                       Parse
                     </Button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1">
                     {isReadingFile ? (
                       <Button variant="outline" size="sm" onClick={handleCancelFileLoad}>
                         Cancel Load
@@ -1586,75 +1595,49 @@ export function App(): JSX.Element {
               </Card>
 
               <Card>
-                <CardHeader className="p-3 pb-2">
+                <CardHeader className="space-y-1 p-3 pb-1.5">
                   <CardTitle className="text-sm">Export</CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-2 p-3 pt-0">
-                  <div className="flex flex-wrap items-end gap-2">
-                    <div className="min-w-[125px]">
-                      <Label htmlFor="export-format" className="text-xs">
-                        Format
-                      </Label>
-                      <Select
+                  <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto_auto] items-end gap-1">
+                    <div className="relative">
+                      {exportDirty[exportFormat] ? (
+                        <span className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-blue-600">●</span>
+                      ) : null}
+                      <NativeSelect
+                        id="export-format"
+                        aria-label="Export Format"
                         value={exportFormat}
-                        onValueChange={(value) => {
-                          const next = value as ExportFormat;
+                        onChange={(event) => {
+                          const next = event.target.value as ExportFormat;
                           setExportFormat(next);
                           if (next !== 'gltf') {
                             setExportIndexMode('indexed');
                           }
                         }}
+                        className={`w-full ${exportDirty[exportFormat] ? '[&_select]:pl-5' : ''}`}
                       >
-                        <SelectTrigger id="export-format" className="h-8 text-xs">
-                          <div className="flex items-center gap-2">
-                            <span className={exportDirty[exportFormat] ? 'text-blue-600' : 'text-transparent'}>●</span>
-                            <span>{exportFormat}</span>
-                          </div>
-                        </SelectTrigger>
-                        <SelectContent>
-                          {showVtxExport ? (
-                            <SelectItem value="vtx">
-                              <span className="inline-flex items-center gap-2">
-                                <span className={exportDirty.vtx ? 'text-blue-600' : 'text-transparent'}>●</span>
-                                <span>vtx</span>
-                              </span>
-                            </SelectItem>
-                          ) : null}
-                          <SelectItem value="obj">
-                            <span className="inline-flex items-center gap-2">
-                              <span className={exportDirty.obj ? 'text-blue-600' : 'text-transparent'}>●</span>
-                              <span>obj</span>
-                            </span>
-                          </SelectItem>
-                          <SelectItem value="gltf">
-                            <span className="inline-flex items-center gap-2">
-                              <span className={exportDirty.gltf ? 'text-blue-600' : 'text-transparent'}>●</span>
-                              <span>gltf</span>
-                            </span>
-                          </SelectItem>
-                        </SelectContent>
-                      </Select>
+                        {exportFormatOptions.map((option) => (
+                          <NativeSelectOption key={option.value} value={option.value}>
+                            {option.label}
+                          </NativeSelectOption>
+                        ))}
+                      </NativeSelect>
                     </div>
-
-                    <div className="min-w-[140px]">
-                      <Label htmlFor="export-topology" className="text-xs">
-                        Topology
-                      </Label>
-                      <Select
-                        value={exportIndexMode}
-                        onValueChange={(value) => setExportIndexMode(value as GltfIndexMode)}
-                        disabled={exportFormat !== 'gltf'}
-                      >
-                        <SelectTrigger id="export-topology" className="h-8 text-xs">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="indexed">indexed</SelectItem>
-                          <SelectItem value="non-indexed">non-indexed</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-
+                    <NativeSelect
+                      id="export-topology"
+                      aria-label="Export Topology"
+                      value={exportIndexMode}
+                      disabled={exportFormat !== 'gltf'}
+                      onChange={(event) => setExportIndexMode(event.target.value as GltfIndexMode)}
+                      className="w-full"
+                    >
+                      {exportTopologyOptions.map((option) => (
+                        <NativeSelectOption key={option.value} value={option.value}>
+                          {option.label}
+                        </NativeSelectOption>
+                      ))}
+                    </NativeSelect>
                     <Button variant="outline" size="sm" onClick={handleDownloadExport} disabled={!canExport}>
                       Download
                     </Button>
@@ -1666,26 +1649,24 @@ export function App(): JSX.Element {
               </Card>
 
               <Card>
-                <CardHeader className="p-3 pb-2">
+                <CardHeader className="space-y-1 p-3 pb-1.5">
                   <CardTitle className="text-sm">Convert</CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-2 p-3 pt-0">
-                  <div className="flex items-end gap-2">
-                    <div className="min-w-[130px]">
-                      <Label htmlFor="convert-target" className="text-xs">
-                        Convert Editor To
-                      </Label>
-                      <Select value={convertTargetFormat} onValueChange={(value) => setConvertTargetFormat(value as ConvertTargetFormat)}>
-                        <SelectTrigger id="convert-target" className="h-8 text-xs">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="vtx">vtx</SelectItem>
-                          <SelectItem value="obj">obj</SelectItem>
-                          <SelectItem value="gltf">gltf</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
+                  <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-1">
+                    <NativeSelect
+                      id="convert-target"
+                      aria-label="Convert Editor To"
+                      value={convertTargetFormat}
+                      onChange={(event) => setConvertTargetFormat(event.target.value as ConvertTargetFormat)}
+                      className="w-full"
+                    >
+                      {convertTargetOptions.map((option) => (
+                        <NativeSelectOption key={option.value} value={option.value}>
+                          {option.label}
+                        </NativeSelectOption>
+                      ))}
+                    </NativeSelect>
                     <Button variant="outline" size="sm" onClick={() => void handleConvertEditor()} disabled={isReadingFile || isParsing}>
                       Convert
                     </Button>
@@ -1694,13 +1675,10 @@ export function App(): JSX.Element {
               </Card>
 
               <Card>
-                <CardHeader className="p-3 pb-2">
+                <CardHeader className="p-3 pb-1.5">
                   <CardTitle className="text-sm">Editor</CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-2 p-3 pt-0">
-                  <Label htmlFor="mesh-preview" className="text-xs">
-                    Editor
-                  </Label>
                   {isLargeSourceDeferred ? (
                     <Alert>
                       <AlertTitle>Large File Mode</AlertTitle>
@@ -1714,6 +1692,7 @@ export function App(): JSX.Element {
                   ) : (
                     <Textarea
                       id="mesh-preview"
+                      aria-label="Editor"
                       className="h-72 resize-none font-mono text-xs leading-5"
                       value={editorText}
                       onChange={(event) => setEditorText(event.target.value)}
@@ -1736,7 +1715,6 @@ export function App(): JSX.Element {
           <div className="relative h-full w-full">
             <MeshViewport
               mesh={meshVisible ? result?.mesh ?? null : null}
-              diagnostics={diagnostics}
               projection={projection}
               culling={culling}
               handedness={handedness}
@@ -1753,6 +1731,12 @@ export function App(): JSX.Element {
               rotationY={rotationY}
               cameraRadiusScale={cameraRadiusScale}
             />
+
+            <div data-viewport-control="true" className="absolute bottom-3 right-3 z-30">
+              <Button variant="outline" size="sm" className="h-7 bg-card/80 backdrop-blur-sm" onClick={handleResetRenderSettings}>
+                Reset View
+              </Button>
+            </div>
 
             <div
               data-viewport-control="true"
