@@ -91,6 +91,19 @@ function parseAttribute(raw: string): AttributeDefinition | null {
   };
 }
 
+function parseNonNegativeIntegerDirective(raw: string | undefined): number | null {
+  if (!raw || !/^[+]?\d+$/.test(raw)) {
+    return null;
+  }
+
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value < 0) {
+    return null;
+  }
+
+  return value;
+}
+
 export function parseMesh(text: string, options: ParseMeshOptions = {}): ParseResult {
   const diagnostics: Diagnostic[] = [];
   const normalized = text.replace(/^\uFEFF/, '');
@@ -241,8 +254,8 @@ export function parseMesh(text: string, options: ParseMeshOptions = {}): ParseRe
         break;
       }
       case '!vertex_count': {
-        const value = Number(tokens[1]);
-        if (!Number.isInteger(value) || value < 0) {
+        const value = parseNonNegativeIntegerDirective(tokens[1]);
+        if (value === null) {
           addDiagnostic(diagnostics, lineNumber, 'HDR_INVALID_VALUE', 'error', 'Invalid !vertex_count value');
         } else {
           vertexCountHint = value;
@@ -251,8 +264,8 @@ export function parseMesh(text: string, options: ParseMeshOptions = {}): ParseRe
         break;
       }
       case '!face_count': {
-        const value = Number(tokens[1]);
-        if (!Number.isInteger(value) || value < 0) {
+        const value = parseNonNegativeIntegerDirective(tokens[1]);
+        if (value === null) {
           addDiagnostic(diagnostics, lineNumber, 'HDR_INVALID_VALUE', 'error', 'Invalid !face_count value');
         } else {
           faceCountHint = value;

@@ -25,5 +25,28 @@ describe('parseGltf', () => {
     expect(parsedGltf.mesh.indices).toEqual([[0, 1, 2]]);
     expect(parsedGltf.mesh.indexBase).toBe(0);
   });
-});
 
+  it('rejects unsupported glTF primitive modes in mesh-only import mode', () => {
+    const vtxSource = `!format vertex-ascii 1.0
+!attribute vertex3
+!faces triangles
+!end_header
+0 0 0
+1 0 0
+0 1 0
+!indices
+0 1 2`;
+
+    const parsedVtx = parseMesh(vtxSource);
+    const gltfText = exportGltf(parsedVtx.mesh, { indexMode: 'indexed' });
+    const gltf = JSON.parse(gltfText) as {
+      meshes: Array<{ primitives: Array<{ mode?: number }> }>;
+    };
+    gltf.meshes[0].primitives[0].mode = 5;
+
+    const parsedGltf = parseGltf(`${JSON.stringify(gltf, null, 2)}\n`);
+
+    expect(parsedGltf.mesh.vertexRows).toHaveLength(0);
+    expect(parsedGltf.diagnostics.some((diag) => diag.severity === 'error' && /Convert to TRIANGLES first/.test(diag.message))).toBe(true);
+  });
+});

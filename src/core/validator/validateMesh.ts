@@ -16,6 +16,24 @@ function addDiagnostic(
   diagnostics.push({ code: DIAGNOSTIC_CODES[code], severity, line, message });
 }
 
+function getFaceCount(mesh: MeshData): number {
+  if (mesh.indices.length > 0) {
+    return mesh.indices.length;
+  }
+
+  switch (mesh.primitive) {
+    case 'points':
+      return mesh.vertexRows.length;
+    case 'triangles':
+      return Math.floor(mesh.vertexRows.length / 3);
+    case 'triangle_strip':
+    case 'triangle_fan':
+      return Math.max(0, mesh.vertexRows.length - 2);
+    default:
+      return 0;
+  }
+}
+
 export function validateMesh(
   mesh: MeshData,
   diagnostics: Diagnostic[],
@@ -80,13 +98,14 @@ export function validateMesh(
     }
   }
 
-  if (faceCountHint.value !== null && faceCountHint.value !== mesh.indices.length) {
+  const actualFaceCount = getFaceCount(mesh);
+  if (faceCountHint.value !== null && faceCountHint.value !== actualFaceCount) {
     addDiagnostic(
       diagnostics,
       faceCountHint.line ?? mesh.indexRowLines[mesh.indexRowLines.length - 1] ?? mesh.primitiveLine ?? 1,
       'HDR_INVALID_VALUE',
       'warning',
-      `!face_count mismatch: expected ${faceCountHint.value}, got ${mesh.indices.length}`
+      `!face_count mismatch: expected ${faceCountHint.value}, got ${actualFaceCount}`
     );
   }
 

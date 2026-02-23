@@ -1,7 +1,7 @@
 import { DIAGNOSTIC_CODES } from '../diagnostics/codes';
 import type { Diagnostic } from '../mesh/types';
 
-const FLOAT_PATTERN = /^[-+]?\d+(?:[\.,]\d+)?$/;
+const FLOAT_PATTERN = /^[-+]?\d+(?:[.,]\d+)?$/;
 const INT_PATTERN = /^[-+]?\d+$/;
 
 export function parseNumericToken(

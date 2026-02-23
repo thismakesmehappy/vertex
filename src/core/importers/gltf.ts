@@ -210,15 +210,51 @@ function readAccessorValues(
 
 function primitiveModeFromGltf(mode: number | undefined): PrimitiveMode {
   switch (mode) {
-    case 0:
-      return 'points';
-    case 5:
-      return 'triangle_strip';
-    case 6:
-      return 'triangle_fan';
     case 4:
+    case undefined:
     default:
       return 'triangles';
+  }
+}
+
+function emptyMesh(source: string): MeshData {
+  return {
+    attributes: [{ name: 'vertex3', components: 3, kind: 'float', known: true }],
+    vertexRows: [],
+    vertexRowLines: [],
+    indices: [],
+    indexRowLines: [],
+    primitive: 'points',
+    primitiveLine: 1,
+    indexBase: 0,
+    source
+  };
+}
+
+function isSupportedPrimitiveMode(mode: number | undefined): boolean {
+  return mode === undefined || mode === 4;
+}
+
+function primitiveModeLabel(mode: number | undefined): string {
+  switch (mode) {
+    case undefined:
+      return 'TRIANGLES (default)';
+    case 0:
+      return 'POINTS';
+    case 1:
+      return 'LINES';
+    case 2:
+      return 'LINE_LOOP';
+    case 3:
+      return 'LINE_STRIP';
+    case 4:
+      return 'TRIANGLES';
+    case 5:
+      return 'TRIANGLE_STRIP';
+    case 6:
+      return 'TRIANGLE_FAN';
+    default:
+      return `mode ${mode}`;
   }
 }
 
@@ -230,17 +266,7 @@ export function parseGltf(source: string): ParseResult {
     doc = JSON.parse(source) as GltfDocument;
   } catch {
     return {
-      mesh: {
-        attributes: [{ name: 'vertex3', components: 3, kind: 'float', known: true }],
-        vertexRows: [],
-        vertexRowLines: [],
-        indices: [],
-        indexRowLines: [],
-        primitive: 'points',
-        primitiveLine: 1,
-        indexBase: 0,
-        source
-      },
+      mesh: emptyMesh(source),
       diagnostics: [
         {
           code: DIAGNOSTIC_CODES.PARSE_INVALID_NUMBER,
@@ -295,6 +321,21 @@ export function parseGltf(source: string): ParseResult {
   }
   if ((doc.animations?.length ?? 0) > 0 || (doc.skins?.length ?? 0) > 0) {
     addDiagnostic(diagnostics, 1, 'warning', 'glTF animation/skin data is ignored in mesh-only import mode.');
+  }
+
+  if (primitive && !isSupportedPrimitiveMode(primitive.mode)) {
+    addDiagnostic(
+      diagnostics,
+      1,
+      'error',
+      `Unsupported glTF primitive mode (${primitiveModeLabel(primitive.mode)}) in mesh-only import mode. Convert to TRIANGLES first.`,
+      'HDR_INVALID_VALUE'
+    );
+    diagnostics.sort((a, b) => a.line - b.line || a.code.localeCompare(b.code));
+    return {
+      mesh: emptyMesh(source),
+      diagnostics
+    };
   }
 
   const positionValues =
