@@ -51,3 +51,29 @@ Scope: desktop latest stable releases for Chrome, Firefox, Safari.
   - Chrome: pending manual run in this environment
   - Firefox: pending manual run in this environment
   - Safari: pending manual run in this environment
+
+## Manual Run Procedure (Release Gate)
+- Run `npm run build && npm run preview`.
+- Validate on latest stable desktop Chrome, Firefox, and Safari using the checklist above.
+- Record pass/fail per browser below with notes for any deviations.
+- Re-run `npm run ci:check` after any fixes before release.
+
+## Manual Run Record (Template)
+- Date:
+- Hardware / OS:
+- Build under test (commit/tag):
+- Chrome:
+  - Core workflow: pending
+  - Browser capability checks: pending
+  - Render/viewport checks: pending
+  - Notes:
+- Firefox:
+  - Core workflow: pending
+  - Browser capability checks: pending
+  - Render/viewport checks: pending
+  - Notes:
+- Safari:
+  - Core workflow: pending
+  - Browser capability checks: pending
+  - Render/viewport checks: pending
+  - Notes:

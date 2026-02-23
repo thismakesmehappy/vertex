@@ -33,3 +33,32 @@ Use `npm run build && npm run preview` and measure:
 - Remaining:
   - collect first-render timings in browser for small/medium/large fixtures (Chrome/Firefox/Safari)
   - record those browser timings on release baseline hardware
+
+## Manual Render Timing Procedure (Release Gate)
+- Build and serve locally: `npm run build && npm run preview`.
+- Use the same fixture set for all runs (`small`, `medium`, `large`).
+- Measure time from load action to first complete viewport render.
+- Record at least 3 runs per fixture per browser; report median.
+- Test browsers: latest stable desktop Chrome, Firefox, Safari.
+- Record baseline hardware (CPU, RAM, GPU, OS).
+
+## Browser Render Timing Record (Template)
+- Date:
+- Hardware / OS:
+- Build under test (commit/tag):
+- Fixture source set:
+- Chrome:
+  - small (3 runs / median):
+  - medium (3 runs / median):
+  - large (3 runs / median):
+  - Notes:
+- Firefox:
+  - small (3 runs / median):
+  - medium (3 runs / median):
+  - large (3 runs / median):
+  - Notes:
+- Safari:
+  - small (3 runs / median):
+  - medium (3 runs / median):
+  - large (3 runs / median):
+  - Notes:
