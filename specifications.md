@@ -1,5 +1,8 @@
 # Vertex Project Specifications
 
+> Superseded working spec: `implementation-plan.md` is the current source of truth for implemented scope and behavior.
+> This file is retained as historical/reference context and may describe outdated MVP/post-MVP boundaries or UI controls.
+
 ## 1. Purpose
 Vertex is a web-based TypeScript tool for loading a simplified text mesh format, rendering it in a WebGL viewport, validating mesh quality, and exporting geometry.
 

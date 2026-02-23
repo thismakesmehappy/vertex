@@ -200,3 +200,12 @@ Delivered artifacts in this run:
 - Conversion UX must show explicit data-loss warnings when target format cannot represent all source data (for example, glTF extras/materials/textures/animations dropped in mesh-only conversions).
 - Keep overall UI density compact to maximize viewport area (tight spacing/padding, compact controls, secondary panels collapsed by default).
 - Internal model definition for future importer/exporter work: single canonical mesh representation (positions, optional indices, optional normals/colors, primitive, diagnostics/source metadata) used by viewer and all format serializers.
+
+## Long-Term Roadmap - Procedural Primitive Authoring (Post-MVP)
+Status: IDEA / DEFERRED
+- Extend Vertex from mesh viewer/converter into a lightweight mesh authoring aid by adding procedural primitive generators.
+- Keep the product architecture mesh-first: generator outputs are translated/tessellated into the same canonical mesh model used by viewer/import/export flows.
+- Initial generator candidates (subject to prioritization): cube/box primitives, superellipsoids, lathe/rotation solids, Bezier-derived surfaces, and Catmull-Rom-based paths/sweeps.
+- Preserve the current workflow goal: user creates/adjusts a primitive, app previews the resulting mesh immediately, then user exports or copies the mesh for use elsewhere.
+- Treat curve/surface definitions as authoring inputs, not as a required new runtime geometry representation in MVP scope.
+- Future enhancement path (separate milestone): optionally retain generator parameters/recipe metadata alongside generated mesh for non-destructive editing and regeneration.
