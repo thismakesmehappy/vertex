@@ -61,8 +61,8 @@ describe('App integration', () => {
     await user.click(screen.getByRole('option', { name: 'vtx' }));
     await user.click(screen.getByRole('button', { name: 'Convert' }));
 
-    const editor = screen.getByLabelText('Editor') as HTMLTextAreaElement;
-    expect(editor.value).toContain('!format vertex-ascii 1.0');
+    const editor = screen.getByLabelText('Editor');
+    expect(editor.textContent ?? '').toContain('!format vertex-ascii 1.0');
   });
 
   it('applies option toggles to viewport and supports sidebar collapse', async () => {

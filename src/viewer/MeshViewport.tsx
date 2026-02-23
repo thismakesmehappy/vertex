@@ -1,6 +1,6 @@
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Html } from '@react-three/drei';
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box3,
   BufferAttribute,
@@ -38,6 +38,7 @@ type MeshViewportProps = {
   colorMode: ColorMode;
   solidColor: string;
   debugWireframe: boolean;
+  debugWireframeOnly: boolean;
   debugShowVertexIndices: boolean;
   debugShowFaceIndices: boolean;
   debugHighlightOrphans: boolean;
@@ -45,6 +46,8 @@ type MeshViewportProps = {
   rotationX: number;
   rotationY: number;
   cameraRadiusScale: number;
+  debugLabelSourceRowsEnabled?: boolean;
+  onDebugLabelPick?: (pick: { kind: 'vertex' | 'face'; index: number; sourceLine: number }) => void;
 };
 
 type RenderData = {
@@ -54,10 +57,17 @@ type RenderData = {
   useVertexColor: boolean;
   positions: Float32Array;
   triangles: number[];
+  vertexSourceLines: number[];
+  faceSourceLines: number[];
   orphanVertexIndices: number[];
   degenerateFaceIndices: Array<[number, number, number]>;
   center: Vector3;
   radius: number;
+};
+
+type TriangleBuildResult = {
+  triangles: number[];
+  faceSourceLines: number[];
 };
 
 const HTML_OVERLAY_Z_INDEX_RANGE: [number, number] = [10, 0];
@@ -90,12 +100,14 @@ function getColorOffset(mesh: MeshData): { offset: number; kind: 'int' | 'float'
   return null;
 }
 
-function getTriangles(mesh: MeshData): number[] {
+function getTriangles(mesh: MeshData): TriangleBuildResult {
   const triangles: number[] = [];
+  const faceSourceLines: number[] = [];
   const vertexCount = mesh.vertexRows.length;
 
   if (mesh.indices.length > 0) {
-    for (const triangle of mesh.indices) {
+    for (let faceIndex = 0; faceIndex < mesh.indices.length; faceIndex += 1) {
+      const triangle = mesh.indices[faceIndex];
       const a = triangle[0] - mesh.indexBase;
       const b = triangle[1] - mesh.indexBase;
       const c = triangle[2] - mesh.indexBase;
@@ -103,15 +115,17 @@ function getTriangles(mesh: MeshData): number[] {
         continue;
       }
       triangles.push(a, b, c);
+      faceSourceLines.push(mesh.indexRowLines[faceIndex] ?? -1);
     }
-    return triangles;
+    return { triangles, faceSourceLines };
   }
 
   if (mesh.primitive === 'triangles') {
     for (let i = 0; i + 2 < vertexCount; i += 3) {
       triangles.push(i, i + 1, i + 2);
+      faceSourceLines.push(mesh.vertexRowLines[i] ?? -1);
     }
-    return triangles;
+    return { triangles, faceSourceLines };
   }
 
   if (mesh.primitive === 'triangle_strip') {
@@ -121,17 +135,19 @@ function getTriangles(mesh: MeshData): number[] {
       } else {
         triangles.push(i + 1, i, i + 2);
       }
+      faceSourceLines.push(mesh.vertexRowLines[i] ?? -1);
     }
-    return triangles;
+    return { triangles, faceSourceLines };
   }
 
   if (mesh.primitive === 'triangle_fan') {
     for (let i = 1; i + 1 < vertexCount; i += 1) {
       triangles.push(0, i, i + 1);
+      faceSourceLines.push(mesh.vertexRowLines[0] ?? -1);
     }
   }
 
-  return triangles;
+  return { triangles, faceSourceLines };
 }
 
 function buildRenderData(
@@ -205,6 +221,7 @@ function buildRenderData(
 
   const orphanVertexIndices: number[] = [];
   const degenerateFaceIndices: Array<[number, number, number]> = [];
+  const vertexSourceLines = mesh.vertexRows.map((_, index) => mesh.vertexRowLines[index] ?? -1);
   if (mesh.indices.length > 0) {
     const usedVertexIndices = new Set<number>();
     for (const triangle of mesh.indices) {
@@ -246,6 +263,8 @@ function buildRenderData(
       useVertexColor: Boolean(colors),
       positions,
       triangles: [],
+      vertexSourceLines,
+      faceSourceLines: [],
       orphanVertexIndices,
       degenerateFaceIndices,
       center: fallbackSphere ? fallbackSphere.center.clone() : new Vector3(0, 0, 0),
@@ -253,7 +272,7 @@ function buildRenderData(
     };
   }
 
-  const triangles = getTriangles(mesh);
+  const { triangles, faceSourceLines } = getTriangles(mesh);
   const flipForHandedness = handedness === 'left-handed';
   const flipForWinding = winding === 'CW';
   const shouldFlip = flipForHandedness !== flipForWinding;
@@ -288,6 +307,8 @@ function buildRenderData(
     useVertexColor: Boolean(colors),
     positions,
     triangles,
+    vertexSourceLines,
+    faceSourceLines,
     orphanVertexIndices,
     degenerateFaceIndices,
     center,
@@ -709,17 +730,36 @@ function DebugIndexOverlay({
   showVertexLabels,
   showFaceLabels,
   occludeTargets,
-  styleRev
+  styleRev,
+  labelSourceRowsEnabled = false,
+  onLabelPick
 }: {
   renderData: RenderData;
   showVertexLabels: boolean;
   showFaceLabels: boolean;
   occludeTargets?: Array<{ current: Object3D | null }>;
   styleRev: string;
+  labelSourceRowsEnabled?: boolean;
+  onLabelPick?: (pick: { kind: 'vertex' | 'face'; index: number; sourceLine: number }) => void;
 }): JSX.Element {
+  const [hoveredLabelId, setHoveredLabelId] = useState<string | null>(null);
   const { vertexLabels, faceLabels } = useMemo(() => {
-    const vertexEntries: Array<{ id: string; position: [number, number, number]; text: string }> = [];
-    const faceEntries: Array<{ id: string; position: [number, number, number]; text: string }> = [];
+    const vertexEntries: Array<{
+      id: string;
+      kind: 'vertex';
+      index: number;
+      sourceLine: number | null;
+      position: [number, number, number];
+      baseText: string;
+    }> = [];
+    const faceEntries: Array<{
+      id: string;
+      kind: 'face';
+      index: number;
+      sourceLine: number | null;
+      position: [number, number, number];
+      baseText: string;
+    }> = [];
     const center = renderData.center;
     const biasDistance = Math.max(
       renderData.radius * VIEWPORT_STYLE.debug.indices.occlusionBiasScale,
@@ -742,10 +782,14 @@ function DebugIndexOverlay({
       const vertexLimit = Math.min(renderData.positions.length / 3, VIEWPORT_STYLE.debug.indices.maxVertexLabels);
       for (let vertexIndex = 0; vertexIndex < vertexLimit; vertexIndex += 1) {
         const position = readPosition(renderData.positions, vertexIndex);
+        const sourceLine = renderData.vertexSourceLines[vertexIndex];
         vertexEntries.push({
           id: `v-${vertexIndex}`,
+          kind: 'vertex',
+          index: vertexIndex,
+          sourceLine: Number.isInteger(sourceLine) && sourceLine > 0 ? sourceLine : null,
           position: outwardBias(position),
-          text: `v${vertexIndex}`
+          baseText: `v${vertexIndex}`
         });
       }
     }
@@ -761,16 +805,29 @@ function DebugIndexOverlay({
         const bv = readPosition(renderData.positions, b);
         const cv = readPosition(renderData.positions, c);
         const centroid: [number, number, number] = [(av[0] + bv[0] + cv[0]) / 3, (av[1] + bv[1] + cv[1]) / 3, (av[2] + bv[2] + cv[2]) / 3];
+        const sourceLine = renderData.faceSourceLines[faceIndex];
         faceEntries.push({
           id: `f-${faceIndex}`,
+          kind: 'face',
+          index: faceIndex,
+          sourceLine: Number.isInteger(sourceLine) && sourceLine > 0 ? sourceLine : null,
           position: outwardBias(centroid),
-          text: `f${faceIndex}`
+          baseText: `f${faceIndex}`
         });
       }
     }
 
     return { vertexLabels: vertexEntries, faceLabels: faceEntries };
-  }, [renderData.center, renderData.positions, renderData.radius, renderData.triangles, showFaceLabels, showVertexLabels]);
+  }, [
+    renderData.center,
+    renderData.faceSourceLines,
+    renderData.positions,
+    renderData.radius,
+    renderData.triangles,
+    renderData.vertexSourceLines,
+    showFaceLabels,
+    showVertexLabels
+  ]);
 
   return (
     <>
@@ -784,6 +841,16 @@ function DebugIndexOverlay({
           occlude={occludeTargets && occludeTargets.length > 0 ? (occludeTargets as never) : false}
         >
           <div
+            onPointerDown={(event) => event.stopPropagation()}
+            onPointerEnter={() => setHoveredLabelId(entry.id)}
+            onPointerLeave={() => setHoveredLabelId((current) => (current === entry.id ? null : current))}
+            onClick={(event) => {
+              event.stopPropagation();
+              if (!labelSourceRowsEnabled || !entry.sourceLine || !onLabelPick) {
+                return;
+              }
+              onLabelPick({ kind: entry.kind, index: entry.index, sourceLine: entry.sourceLine });
+            }}
             style={{
               color: VIEWPORT_STYLE.debug.indices.vertexTextColor,
               background: VIEWPORT_STYLE.debug.indices.backgroundColor,
@@ -798,11 +865,13 @@ function DebugIndexOverlay({
               alignItems: 'center',
               justifyContent: 'center',
               whiteSpace: 'nowrap',
-              pointerEvents: 'none',
-              userSelect: 'none'
+              pointerEvents: 'auto',
+              userSelect: 'none',
+              cursor: labelSourceRowsEnabled && entry.sourceLine ? 'pointer' : 'default'
             }}
           >
-            {entry.text}
+            {entry.baseText}
+            {labelSourceRowsEnabled && entry.sourceLine && hoveredLabelId === entry.id ? ` @ L${entry.sourceLine}` : ''}
           </div>
         </Html>
       ))}
@@ -816,6 +885,16 @@ function DebugIndexOverlay({
           occlude={occludeTargets && occludeTargets.length > 0 ? (occludeTargets as never) : false}
         >
           <div
+            onPointerDown={(event) => event.stopPropagation()}
+            onPointerEnter={() => setHoveredLabelId(entry.id)}
+            onPointerLeave={() => setHoveredLabelId((current) => (current === entry.id ? null : current))}
+            onClick={(event) => {
+              event.stopPropagation();
+              if (!labelSourceRowsEnabled || !entry.sourceLine || !onLabelPick) {
+                return;
+              }
+              onLabelPick({ kind: entry.kind, index: entry.index, sourceLine: entry.sourceLine });
+            }}
             style={{
               color: VIEWPORT_STYLE.debug.indices.faceTextColor,
               background: VIEWPORT_STYLE.debug.indices.backgroundColor,
@@ -830,11 +909,13 @@ function DebugIndexOverlay({
               alignItems: 'center',
               justifyContent: 'center',
               whiteSpace: 'nowrap',
-              pointerEvents: 'none',
-              userSelect: 'none'
+              pointerEvents: 'auto',
+              userSelect: 'none',
+              cursor: labelSourceRowsEnabled && entry.sourceLine ? 'pointer' : 'default'
             }}
           >
-            {entry.text}
+            {entry.baseText}
+            {labelSourceRowsEnabled && entry.sourceLine && hoveredLabelId === entry.id ? ` @ L${entry.sourceLine}` : ''}
           </div>
         </Html>
       ))}
@@ -1031,19 +1112,23 @@ function MeshScene({
   shading,
   solidColor,
   debugWireframe,
+  debugWireframeOnly,
   debugShowVertexIndices,
   debugShowFaceIndices,
   debugHighlightOrphans,
   debugHighlightDegenerates,
   rotationX,
   rotationY,
-  cameraRadiusScale
+  cameraRadiusScale,
+  debugLabelSourceRowsEnabled = false,
+  onDebugLabelPick
 }: {
   renderData: RenderData;
   culling: CullingMode;
   shading: ShadingMode;
   solidColor: string;
   debugWireframe: boolean;
+  debugWireframeOnly: boolean;
   debugShowVertexIndices: boolean;
   debugShowFaceIndices: boolean;
   debugHighlightOrphans: boolean;
@@ -1051,6 +1136,8 @@ function MeshScene({
   rotationX: number;
   rotationY: number;
   cameraRadiusScale: number;
+  debugLabelSourceRowsEnabled?: boolean;
+  onDebugLabelPick?: (pick: { kind: 'vertex' | 'face'; index: number; sourceLine: number }) => void;
 }): JSX.Element {
   const meshOccluderRef = useRef<ThreeMesh | null>(null);
   const styleRev = VIEWPORT_STYLE_REV;
@@ -1140,28 +1227,30 @@ function MeshScene({
           <mesh ref={meshOccluderRef} geometry={renderData.geometry} renderOrder={-10}>
             <meshBasicMaterial side={DoubleSide} colorWrite={false} depthWrite={false} transparent opacity={0} />
           </mesh>
-          <mesh geometry={renderData.geometry}>
-            {shading === 'unlit' ? (
-              <meshBasicMaterial
-                key={`basic-${materialModeKey}`}
-                color={materialColor}
-                side={side}
-                vertexColors={renderData.useVertexColor}
-                toneMapped={false}
-              />
-            ) : (
-              <meshStandardMaterial
-                key={`std-${shading}-${materialModeKey}`}
-                color={materialColor}
-                flatShading={shading === 'flat'}
-                side={side}
-                vertexColors={renderData.useVertexColor}
-                metalness={0}
-                roughness={1}
-                toneMapped={false}
-              />
-            )}
-          </mesh>
+          {!debugWireframeOnly ? (
+            <mesh geometry={renderData.geometry}>
+              {shading === 'unlit' ? (
+                <meshBasicMaterial
+                  key={`basic-${materialModeKey}`}
+                  color={materialColor}
+                  side={side}
+                  vertexColors={renderData.useVertexColor}
+                  toneMapped={false}
+                />
+              ) : (
+                <meshStandardMaterial
+                  key={`std-${shading}-${materialModeKey}`}
+                  color={materialColor}
+                  flatShading={shading === 'flat'}
+                  side={side}
+                  vertexColors={renderData.useVertexColor}
+                  metalness={0}
+                  roughness={1}
+                  toneMapped={false}
+                />
+              )}
+            </mesh>
+          ) : null}
         </>
       )}
 
@@ -1200,6 +1289,8 @@ function MeshScene({
           showFaceLabels={debugShowFaceIndices && renderData.hasIndexedFaces}
           occludeTargets={occludeTargets}
           styleRev={styleRev}
+          labelSourceRowsEnabled={debugLabelSourceRowsEnabled}
+          onLabelPick={onDebugLabelPick}
         />
       ) : null}
     </>
@@ -1220,13 +1311,16 @@ export function MeshViewport({
   colorMode,
   solidColor,
   debugWireframe,
+  debugWireframeOnly,
   debugShowVertexIndices,
   debugShowFaceIndices,
   debugHighlightOrphans,
   debugHighlightDegenerates,
   rotationX,
   rotationY,
-  cameraRadiusScale
+  cameraRadiusScale,
+  debugLabelSourceRowsEnabled = false,
+  onDebugLabelPick
 }: MeshViewportProps): JSX.Element {
   const renderData = useMemo(() => {
     if (!mesh) {
@@ -1259,6 +1353,7 @@ export function MeshViewport({
       data-shading={shading}
       data-color-mode={colorMode}
       data-debug-wireframe={debugWireframe ? 'on' : 'off'}
+      data-debug-wireframe-only={debugWireframeOnly ? 'on' : 'off'}
       data-debug-vertex-indices={debugShowVertexIndices ? 'on' : 'off'}
       data-debug-face-indices={debugShowFaceIndices ? 'on' : 'off'}
       data-debug-orphans={debugHighlightOrphans ? 'on' : 'off'}
@@ -1270,13 +1365,18 @@ export function MeshViewport({
           {fallbackText}
         </div>
       ) : (
-        <Canvas orthographic={projection === 'orthographic'} camera={{ fov: 50, near: 0.01, far: 1000, position: [2, 2, 2] }}>
+        <Canvas
+          key={`mesh-canvas-${projection}`}
+          orthographic={projection === 'orthographic'}
+          camera={{ fov: 50, near: 0.01, far: 1000, position: [2, 2, 2] }}
+        >
           <MeshScene
             renderData={renderData as RenderData}
             culling={culling}
             shading={shading}
             solidColor={solidColor}
             debugWireframe={debugWireframe}
+            debugWireframeOnly={debugWireframeOnly}
             debugShowVertexIndices={debugShowVertexIndices}
             debugShowFaceIndices={debugShowFaceIndices}
             debugHighlightOrphans={debugHighlightOrphans}
@@ -1284,6 +1384,8 @@ export function MeshViewport({
             rotationX={rotationX}
             rotationY={rotationY}
             cameraRadiusScale={cameraRadiusScale}
+            debugLabelSourceRowsEnabled={debugLabelSourceRowsEnabled}
+            onDebugLabelPick={onDebugLabelPick}
           />
         </Canvas>
       )}

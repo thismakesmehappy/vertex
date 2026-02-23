@@ -28,8 +28,8 @@ import {
 } from './components/ui/sidebar';
 import { Toggle } from './components/ui/toggle';
 import { ToggleGroup, ToggleGroupItem } from './components/ui/toggle-group';
-import { Textarea } from './components/ui/textarea';
 import { Tooltip, TooltipContent, TooltipTrigger } from './components/ui/tooltip';
+import { SourceCodeEditor } from './components/source-code-editor';
 import type { LucideIcon } from 'lucide-react';
 import {
   ArrowLeft,
@@ -107,6 +107,8 @@ const FORMAT_LABEL: Record<MeshSourceFormat, string> = {
 };
 
 const LARGE_EDITOR_TEXT_THRESHOLD = 1_000_000;
+const LEFT_PANEL_DEFAULT_WIDTH = 340;
+const LEFT_PANEL_RESIZE_CLICK_DRAG_THRESHOLD_PX = 4;
 const ROTATION_X_MIN = -90;
 const ROTATION_X_MAX = 90;
 const CAMERA_RADIUS_MIN = 1;
@@ -244,6 +246,7 @@ export function App(): JSX.Element {
   const [debugShowFaceIndices, setDebugShowFaceIndices] = useState<boolean>(false);
   const [debugHighlightOrphans, setDebugHighlightOrphans] = useState<boolean>(false);
   const [debugHighlightDegenerates, setDebugHighlightDegenerates] = useState<boolean>(false);
+  const [debugWireframeOnly, setDebugWireframeOnly] = useState<boolean>(false);
 
   const [rotationX, setRotationX] = useState<number>(0);
   const [rotationY, setRotationY] = useState<number>(0);
@@ -265,8 +268,16 @@ export function App(): JSX.Element {
     gltf: ''
   });
 
-  const [optionsPanelOpen, setOptionsPanelOpen] = useState<boolean>(true);
+  const [optionsPanelOpen, setOptionsPanelOpen] = useState<boolean>(false);
   const [statusPanelOpen, setStatusPanelOpen] = useState<boolean>(false);
+  const [editorJumpRequest, setEditorJumpRequest] = useState<{ line: number; token: number } | null>(null);
+  const [leftPanelWidth, setLeftPanelWidth] = useState<number>(() => {
+    if (typeof window === 'undefined') {
+      return LEFT_PANEL_DEFAULT_WIDTH;
+    }
+    return Math.max(LEFT_PANEL_DEFAULT_WIDTH, Math.floor(window.innerWidth * 0.5));
+  });
+  const [isLeftPanelResizing, setIsLeftPanelResizing] = useState<boolean>(false);
 
   const capabilityWindow = window as Window & {
     showOpenFilePicker?: () => Promise<LiveFileHandle[]>;
@@ -329,6 +340,22 @@ export function App(): JSX.Element {
     x: 0,
     y: 0
   });
+  const editorJumpTokenRef = useRef(0);
+
+  const getLeftPanelExpandedWidth = useCallback((): number => {
+    if (typeof window === 'undefined') {
+      return LEFT_PANEL_DEFAULT_WIDTH;
+    }
+    return Math.max(LEFT_PANEL_DEFAULT_WIDTH, Math.floor(window.innerWidth * 0.5));
+  }, []);
+
+  const clampLeftPanelWidth = useCallback(
+    (width: number): number => {
+      const expandedWidth = getLeftPanelExpandedWidth();
+      return Math.max(LEFT_PANEL_DEFAULT_WIDTH, Math.min(expandedWidth, Math.round(width)));
+    },
+    [getLeftPanelExpandedWidth]
+  );
 
   useEffect(() => {
     const preferredMode = getPreferredColorMode(hasVertexColor, hasNormals);
@@ -346,6 +373,12 @@ export function App(): JSX.Element {
       setDebugShowFaceIndices(false);
     }
   }, [debugShowFaceIndices, hasIndexedFaces]);
+
+  useEffect(() => {
+    if (!debugWireframe && debugWireframeOnly) {
+      setDebugWireframeOnly(false);
+    }
+  }, [debugWireframe, debugWireframeOnly]);
 
   useEffect(() => {
     setRotationXInput(formatRotationValue(rotationX));
@@ -372,6 +405,16 @@ export function App(): JSX.Element {
       fileReaderRef.current = null;
     };
   }, [clearActiveWorker]);
+
+  useEffect(() => {
+    const handleResize = (): void => {
+      setLeftPanelWidth((current) => clampLeftPanelWidth(current));
+    };
+    window.addEventListener('resize', handleResize);
+    return () => {
+      window.removeEventListener('resize', handleResize);
+    };
+  }, [clampLeftPanelWidth]);
 
   const applyParsedResult = useCallback(
     (parsed: ParseResult, source: string, action: ParseAction, parsedFormat: MeshSourceFormat): void => {
@@ -973,6 +1016,76 @@ export function App(): JSX.Element {
     setStatusNote('Loaded full text into editor.');
   }
 
+  const handleDebugLabelPick = useCallback(
+    ({ sourceLine }: { sourceLine: number }) => {
+      if (isLargeSourceDeferred) {
+        setStatusNote('Editor text is deferred. Click "Load Full Editor" to jump to source lines.');
+        return;
+      }
+      editorJumpTokenRef.current += 1;
+      setEditorJumpRequest({
+        line: sourceLine,
+        token: editorJumpTokenRef.current
+      });
+    },
+    [isLargeSourceDeferred]
+  );
+
+  const handleLeftPanelResizePointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+
+      const startX = event.clientX;
+      const startWidth = leftPanelWidth;
+      let didDrag = false;
+
+      setIsLeftPanelResizing(true);
+      const previousCursor = document.body.style.cursor;
+      const previousUserSelect = document.body.style.userSelect;
+      document.body.style.cursor = 'col-resize';
+      document.body.style.userSelect = 'none';
+
+      const cleanup = (): void => {
+        setIsLeftPanelResizing(false);
+        document.body.style.cursor = previousCursor;
+        document.body.style.userSelect = previousUserSelect;
+        window.removeEventListener('pointermove', handlePointerMove);
+        window.removeEventListener('pointerup', handlePointerUp);
+      };
+
+      const handlePointerMove = (moveEvent: PointerEvent): void => {
+        const delta = moveEvent.clientX - startX;
+        if (!didDrag && Math.abs(delta) >= LEFT_PANEL_RESIZE_CLICK_DRAG_THRESHOLD_PX) {
+          didDrag = true;
+        }
+        if (!didDrag) {
+          return;
+        }
+        setLeftPanelWidth(clampLeftPanelWidth(startWidth + delta));
+      };
+
+      const handlePointerUp = (): void => {
+        cleanup();
+        if (didDrag) {
+          return;
+        }
+        setLeftPanelWidth((current) => {
+          const expandedWidth = getLeftPanelExpandedWidth();
+          const isExpanded = Math.abs(current - expandedWidth) <= LEFT_PANEL_RESIZE_CLICK_DRAG_THRESHOLD_PX;
+          return isExpanded ? LEFT_PANEL_DEFAULT_WIDTH : expandedWidth;
+        });
+      };
+
+      window.addEventListener('pointermove', handlePointerMove);
+      window.addEventListener('pointerup', handlePointerUp, { once: true });
+    },
+    [clampLeftPanelWidth, getLeftPanelExpandedWidth, leftPanelWidth]
+  );
+
   function handleSolidColorPresetChange(value: string): void {
     const presetId = value as SolidColorPresetId;
     setSolidColorPreset(presetId);
@@ -992,6 +1105,15 @@ export function App(): JSX.Element {
     setSolidColorPreset(findSolidColorPreset(normalized));
   }
 
+  function clearDebugSettings(): void {
+    setDebugWireframe(false);
+    setDebugWireframeOnly(false);
+    setDebugShowVertexIndices(false);
+    setDebugShowFaceIndices(false);
+    setDebugHighlightOrphans(false);
+    setDebugHighlightDegenerates(false);
+  }
+
   function handleResetRenderSettings(): void {
     setProjection('perspective');
     setCulling('back');
@@ -1001,11 +1123,7 @@ export function App(): JSX.Element {
     setColorMode(getPreferredColorMode(hasVertexColor, hasNormals));
     setSolidColor(SOLID_COLOR_PRESETS[0].color);
     setSolidColorPreset(SOLID_COLOR_PRESETS[0].id);
-    setDebugWireframe(false);
-    setDebugShowVertexIndices(false);
-    setDebugShowFaceIndices(false);
-    setDebugHighlightOrphans(false);
-    setDebugHighlightDegenerates(false);
+    clearDebugSettings();
     setRotationX(0);
     setRotationY(0);
     setRotationXInput('0');
@@ -1353,6 +1471,7 @@ export function App(): JSX.Element {
 
   const debugGroupValue = [
     debugWireframe ? 'wireframe' : '',
+    debugWireframeOnly ? 'wireframe-only' : '',
     debugShowVertexIndices ? 'vertex' : '',
     debugShowFaceIndices ? 'face' : '',
     debugHighlightOrphans ? 'orphans' : '',
@@ -1484,12 +1603,15 @@ export function App(): JSX.Element {
       </header>
 
       <SidebarProvider
-        defaultOpen={true}
+        defaultOpen={false}
         className="min-h-0 flex-1 overflow-hidden"
       >
         <SidebarOpenBridge onChange={setOptionsPanelOpen} />
         <div className="flex min-h-0 flex-1 overflow-hidden">
-        <aside className="w-[340px] shrink-0 border-r border-border bg-card">
+        <aside
+          className="shrink-0 border-r border-border bg-card"
+          style={{ width: leftPanelWidth }}
+        >
           <ScrollArea className="h-full">
             <div className="space-y-2 p-2.5 text-xs">
               <Card>
@@ -1690,12 +1812,11 @@ export function App(): JSX.Element {
                       </AlertDescription>
                     </Alert>
                   ) : (
-                    <Textarea
-                      id="mesh-preview"
-                      aria-label="Editor"
-                      className="h-72 resize-none font-mono text-xs leading-5"
+                    <SourceCodeEditor
+                      ariaLabel="Editor"
                       value={editorText}
-                      onChange={(event) => setEditorText(event.target.value)}
+                      onChange={setEditorText}
+                      jumpToLineRequest={editorJumpRequest}
                     />
                   )}
                 </CardContent>
@@ -1703,6 +1824,21 @@ export function App(): JSX.Element {
             </div>
           </ScrollArea>
         </aside>
+
+        <div
+          role="separator"
+          aria-label="Resize editor panel"
+          aria-orientation="vertical"
+          title="Drag to resize editor panel, click to toggle width"
+          onPointerDown={handleLeftPanelResizePointerDown}
+          className="group relative z-20 flex w-3 shrink-0 cursor-col-resize touch-none items-center justify-center bg-transparent"
+        >
+          <div
+            className={`h-20 w-1 rounded-full transition-colors ${
+              isLeftPanelResizing ? 'bg-ring' : 'bg-border group-hover:bg-foreground/30'
+            }`}
+          />
+        </div>
 
         <section
           className="relative min-w-0 flex-1 bg-muted/20 p-2"
@@ -1723,6 +1859,7 @@ export function App(): JSX.Element {
               colorMode={colorMode}
               solidColor={solidColor}
               debugWireframe={debugWireframe}
+              debugWireframeOnly={debugWireframeOnly}
               debugShowVertexIndices={debugShowVertexIndices}
               debugShowFaceIndices={debugShowFaceIndices}
               debugHighlightOrphans={debugHighlightOrphans}
@@ -1730,6 +1867,8 @@ export function App(): JSX.Element {
               rotationX={rotationX}
               rotationY={rotationY}
               cameraRadiusScale={cameraRadiusScale}
+              debugLabelSourceRowsEnabled={sourceFormat === 'vtx' || sourceFormat === 'obj'}
+              onDebugLabelPick={handleDebugLabelPick}
             />
 
             <div data-viewport-control="true" className="absolute bottom-3 right-3 z-30">
@@ -2092,7 +2231,9 @@ export function App(): JSX.Element {
                     value={debugGroupValue}
                     onValueChange={(values) => {
                       const next = new Set(values);
-                      setDebugWireframe(next.has('wireframe'));
+                      const nextWireframe = next.has('wireframe');
+                      setDebugWireframe(nextWireframe);
+                      setDebugWireframeOnly(nextWireframe && next.has('wireframe-only'));
                       setDebugShowVertexIndices(next.has('vertex'));
                       setDebugShowFaceIndices(next.has('face') && hasIndexedFaces);
                       setDebugHighlightOrphans(next.has('orphans'));
@@ -2102,6 +2243,7 @@ export function App(): JSX.Element {
                   >
                     {[
                       { value: 'wireframe', label: 'Wireframe', icon: Grid3x3, disabled: false },
+                      { value: 'wireframe-only', label: 'Wireframe Only', icon: Square, disabled: !debugWireframe },
                       { value: 'vertex', label: 'Vertex Labels', icon: Circle, disabled: false },
                       { value: 'face', label: 'Face Labels', icon: Triangle, disabled: !hasIndexedFaces },
                       { value: 'orphans', label: 'Orphans', icon: Focus, disabled: false },
@@ -2141,6 +2283,38 @@ export function App(): JSX.Element {
                       );
                     })}
                   </ToggleGroup>
+
+                  {optionsPanelOpen ? (
+                    <div className="pt-1">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="w-full justify-center"
+                        onClick={clearDebugSettings}
+                        disabled={debugGroupValue.length === 0}
+                      >
+                        Clear Debug
+                      </Button>
+                    </div>
+                  ) : (
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          aria-label="Clear Debug"
+                          className="h-8 w-8 p-0"
+                          onClick={clearDebugSettings}
+                          disabled={debugGroupValue.length === 0}
+                        >
+                          <CircleOff className="h-4 w-4" />
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent side="left">Clear Debug</TooltipContent>
+                    </Tooltip>
+                  )}
                 </div>
               </div>
             </ScrollArea>
