@@ -4,6 +4,7 @@
 - Overall: Core app workflow is now functional end-to-end (load/edit/parse/render/export), with viewport control depth and distribution packaging significantly expanded.
 - Latest verification: `npm run ci:check` passes (typecheck + tests + build).
 - Distribution note: standard build is web-server oriented; offline single-file packaging target is available via `npm run build:offline`.
+- Toolchain audit status (2026-02-23): dev-tooling stack upgraded (`vite`/`vitest`/ESLint 9 line); remaining `npm audit` findings are dev-only ESLint transitive `minimatch` advisories blocked by upstream `eslint-plugin-react-hooks` peer support (no supported ESLint 10 path yet).
 
 ## Completed Since Last Snapshot
 - Added file-handle based workflow for compatible browsers (open/reload/save/save-as) with safe fallback file input for other browsers.
@@ -116,8 +117,14 @@ Deliverables:
 ## Current Gaps
 - Complete browser-side first-render timing measurements and record them in `docs/performance-validation.md`.
 - Execute manual browser validation (Chrome/Firefox/Safari) and record pass/fail notes in `docs/browser-validation.md`.
+- Maintain audit policy: use `npm run audit:prod` as release/security gate and treat `npm run audit:all` as informative until `eslint-plugin-react-hooks` supports ESLint 10.
 - Post-MVP: design editor-side mapping for viewport debug labels (`vN`/`fN`) with explicit source-row indicators.
 - Post-MVP: additional format imports (`PLY`, `STL`, `OFF`) remain deferred by priority.
+
+## Dev Tooling Audit Policy (2026-02-23)
+- Do not run `npm audit fix --force` on `main`; it can introduce incompatible major toolchain upgrades and peer conflicts.
+- Use `npm run ci:check` as the functional gate and `npm run audit:prod` for release-facing dependency risk checks.
+- `npm run audit:all` remains informational for dev-tooling dependencies until the ESLint 10 upgrade path is supported by `eslint-plugin-react-hooks`.
 
 ## Post-MVP Roadmap (Requested 2026-02-20)
 Status: IN PROGRESS

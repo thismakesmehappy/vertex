@@ -19,7 +19,9 @@
     "test:ui": "vitest --ui",
     "bench:parser": "VTX_BENCH=1 vitest run tests/perf/parserBenchmark.test.ts",
     "bench:parser:strict": "VTX_BENCH=1 VTX_BENCH_STRICT=1 vitest run tests/perf/parserBenchmark.test.ts",
-    "ci:check": "npm run lint && npm run typecheck && npm run test:run && npm run build"
+    "ci:check": "npm run lint && npm run typecheck && npm run test:run && npm run build",
+    "audit:prod": "npm audit --omit=dev",
+    "audit:all": "npm audit"
   },
   "dependencies": {
     "@radix-ui/react-collapsible": "^1.1.12",
