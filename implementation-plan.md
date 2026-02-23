@@ -118,8 +118,8 @@ Deliverables:
 - Complete browser-side first-render timing measurements and record them in `docs/performance-validation.md`.
 - Execute manual browser validation (Chrome/Firefox/Safari) and record pass/fail notes in `docs/browser-validation.md`.
 - Maintain audit policy: use `npm run audit:prod` as release/security gate and treat `npm run audit:all` as informative until `eslint-plugin-react-hooks` supports ESLint 10.
-- Post-MVP: design editor-side mapping for viewport debug labels (`vN`/`fN`) with explicit source-row indicators.
-- Post-MVP: additional format imports (`PLY`, `STL`, `OFF`) remain deferred by priority.
+- Post-MVP: debug label source-row mapping design spike completed; see `docs/debug-label-source-mapping-plan.md`.
+- Post-MVP: additional import-format expansion plan drafted; see `docs/import-format-expansion-plan.md`.
 
 ## Dev Tooling Audit Policy (2026-02-23)
 - Do not run `npm audit fix --force` on `main`; it can introduce incompatible major toolchain upgrades and peer conflicts.
