@@ -81,6 +81,8 @@ describe('App integration', () => {
     expect(viewport).toHaveAttribute('data-projection', 'orthographic');
     expect(viewport).toHaveAttribute('data-culling', 'front');
 
+    await user.click(screen.getByRole('button', { name: 'Expand options sidebar' }));
+    expect(screen.getByText('Projection')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Collapse options sidebar' }));
     expect(screen.queryByText('Projection')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Expand options sidebar' }));

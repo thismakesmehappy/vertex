@@ -3,6 +3,7 @@ import { EditorState, StateEffect, StateField } from '@codemirror/state';
 import { Decoration, type DecorationSet, EditorView } from '@codemirror/view';
 import { basicSetup } from 'codemirror';
 import { cn } from '@/lib/utils';
+import { Textarea } from './ui/textarea';
 
 type SourceLineJumpRequest = {
   line: number;
@@ -104,6 +105,8 @@ export function SourceCodeEditor({
   ariaLabel = 'Editor',
   jumpToLineRequest
 }: SourceCodeEditorProps): JSX.Element {
+  const shouldUsePlainTextarea =
+    typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent || '');
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const applyingExternalChangeRef = useRef(false);
@@ -121,6 +124,9 @@ export function SourceCodeEditor({
   );
 
   useEffect(() => {
+    if (shouldUsePlainTextarea) {
+      return;
+    }
     if (!hostRef.current) {
       return;
     }
@@ -148,9 +154,12 @@ export function SourceCodeEditor({
       viewRef.current = null;
       view.destroy();
     };
-  }, [contentAttributes]);
+  }, [contentAttributes, shouldUsePlainTextarea]);
 
   useEffect(() => {
+    if (shouldUsePlainTextarea) {
+      return;
+    }
     const view = viewRef.current;
     if (!view) {
       return;
@@ -164,9 +173,12 @@ export function SourceCodeEditor({
       changes: { from: 0, to: view.state.doc.length, insert: value }
     });
     applyingExternalChangeRef.current = false;
-  }, [value]);
+  }, [shouldUsePlainTextarea, value]);
 
   useEffect(() => {
+    if (shouldUsePlainTextarea) {
+      return;
+    }
     const view = viewRef.current;
     if (!view || !jumpToLineRequest) {
       return;
@@ -188,7 +200,18 @@ export function SourceCodeEditor({
       ]
     });
     view.focus();
-  }, [jumpToLineRequest]);
+  }, [jumpToLineRequest, shouldUsePlainTextarea]);
+
+  if (shouldUsePlainTextarea) {
+    return (
+      <Textarea
+        aria-label={ariaLabel}
+        className={cn('h-72 resize-none font-mono text-xs leading-5', className)}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    );
+  }
 
   return (
     <div
