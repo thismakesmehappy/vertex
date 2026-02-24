@@ -4,7 +4,6 @@ import {
   type PointerEvent as ReactPointerEvent,
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState
@@ -50,15 +49,7 @@ import {
   wrapRotationY,
   zoomPercentToRadius
 } from './app/viewport-math';
-import {
-  clearStoredUiPreferences,
-  readStoredDebugSettings,
-  readStoredLeftPanelWidth,
-  readStoredRememberUiPreference,
-  writeStoredDebugSettings,
-  writeStoredLeftPanelWidth,
-  writeStoredRememberUiPreference
-} from './app/ui-preferences';
+import { useLeftPanelResizer, usePersistedUiLayoutAndDebugPreferences } from './app/hooks/use-ui-layout-preferences';
 
 type ExportFormat = 'vtx' | 'obj' | 'gltf';
 type ParseMode = 'manual' | 'auto';
@@ -201,15 +192,16 @@ export function App(): JSX.Element {
   const [optionsPanelOpen, setOptionsPanelOpen] = useState<boolean>(false);
   const [statusPanelOpen, setStatusPanelOpen] = useState<boolean>(false);
   const [editorJumpRequest, setEditorJumpRequest] = useState<{ line: number; token: number } | null>(null);
-  const [rememberUiPreferences, setRememberUiPreferences] = useState<boolean>(() => readStoredRememberUiPreference());
-  const [uiPrefsHydrated, setUiPrefsHydrated] = useState<boolean>(false);
-  const [leftPanelWidth, setLeftPanelWidth] = useState<number>(() => {
-    if (typeof window === 'undefined') {
-      return LEFT_PANEL_DEFAULT_WIDTH;
-    }
-    return Math.max(LEFT_PANEL_DEFAULT_WIDTH, Math.floor(window.innerWidth * 0.5));
+  const {
+    leftPanelWidth,
+    setLeftPanelWidth,
+    isLeftPanelResizing,
+    clampLeftPanelWidth,
+    handleLeftPanelResizePointerDown
+  } = useLeftPanelResizer({
+    defaultWidth: LEFT_PANEL_DEFAULT_WIDTH,
+    clickDragThresholdPx: LEFT_PANEL_RESIZE_CLICK_DRAG_THRESHOLD_PX
   });
-  const [isLeftPanelResizing, setIsLeftPanelResizing] = useState<boolean>(false);
 
   const capabilityWindow = window as Window & {
     showOpenFilePicker?: () => Promise<LiveFileHandle[]>;
@@ -274,20 +266,44 @@ export function App(): JSX.Element {
   });
   const editorJumpTokenRef = useRef(0);
 
-  const getLeftPanelExpandedWidth = useCallback((): number => {
-    if (typeof window === 'undefined') {
-      return LEFT_PANEL_DEFAULT_WIDTH;
-    }
-    return Math.max(LEFT_PANEL_DEFAULT_WIDTH, Math.floor(window.innerWidth * 0.5));
-  }, []);
-
-  const clampLeftPanelWidth = useCallback(
-    (width: number): number => {
-      const expandedWidth = getLeftPanelExpandedWidth();
-      return Math.max(LEFT_PANEL_DEFAULT_WIDTH, Math.min(expandedWidth, Math.round(width)));
-    },
-    [getLeftPanelExpandedWidth]
+  const debugPersistenceFlags = useMemo(
+    () => ({
+      wireframe: debugWireframe,
+      wireframeOnly: debugWireframeOnly,
+      vertexLabels: debugShowVertexIndices,
+      faceLabels: debugShowFaceIndices,
+      orphans: debugHighlightOrphans,
+      degenerates: debugHighlightDegenerates
+    }),
+    [
+      debugHighlightDegenerates,
+      debugHighlightOrphans,
+      debugShowFaceIndices,
+      debugShowVertexIndices,
+      debugWireframe,
+      debugWireframeOnly
+    ]
   );
+
+  const debugPersistenceSetters = useMemo(
+    () => ({
+      setWireframe: setDebugWireframe,
+      setWireframeOnly: setDebugWireframeOnly,
+      setVertexLabels: setDebugShowVertexIndices,
+      setFaceLabels: setDebugShowFaceIndices,
+      setOrphans: setDebugHighlightOrphans,
+      setDegenerates: setDebugHighlightDegenerates
+    }),
+    []
+  );
+
+  const { rememberUiPreferences, setRememberUiPreferences } = usePersistedUiLayoutAndDebugPreferences({
+    clampLeftPanelWidth,
+    leftPanelWidth,
+    setLeftPanelWidth,
+    debugFlags: debugPersistenceFlags,
+    debugSetters: debugPersistenceSetters
+  });
 
   useEffect(() => {
     const preferredMode = getPreferredColorMode(hasVertexColor, hasNormals);
@@ -337,75 +353,6 @@ export function App(): JSX.Element {
       fileReaderRef.current = null;
     };
   }, [clearActiveWorker]);
-
-  useEffect(() => {
-    const handleResize = (): void => {
-      setLeftPanelWidth((current) => clampLeftPanelWidth(current));
-    };
-    window.addEventListener('resize', handleResize);
-    return () => {
-      window.removeEventListener('resize', handleResize);
-    };
-  }, [clampLeftPanelWidth]);
-
-  useLayoutEffect(() => {
-    if (rememberUiPreferences) {
-      const storedWidth = readStoredLeftPanelWidth();
-      if (storedWidth !== null) {
-        setLeftPanelWidth(clampLeftPanelWidth(storedWidth));
-      }
-
-      const storedDebug = readStoredDebugSettings();
-      if (storedDebug) {
-        setDebugWireframe(Boolean(storedDebug.wireframe));
-        setDebugWireframeOnly(Boolean(storedDebug.wireframe) && Boolean(storedDebug.wireframeOnly));
-        setDebugShowVertexIndices(Boolean(storedDebug.vertexLabels));
-        setDebugShowFaceIndices(Boolean(storedDebug.faceLabels));
-        setDebugHighlightOrphans(Boolean(storedDebug.orphans));
-        setDebugHighlightDegenerates(Boolean(storedDebug.degenerates));
-      }
-    }
-
-    setUiPrefsHydrated(true);
-  }, [clampLeftPanelWidth, rememberUiPreferences]);
-
-  useEffect(() => {
-    writeStoredRememberUiPreference(rememberUiPreferences);
-    if (!rememberUiPreferences) {
-      clearStoredUiPreferences();
-    }
-  }, [rememberUiPreferences]);
-
-  useEffect(() => {
-    if (!uiPrefsHydrated || !rememberUiPreferences) {
-      return;
-    }
-    writeStoredLeftPanelWidth(leftPanelWidth);
-  }, [leftPanelWidth, rememberUiPreferences, uiPrefsHydrated]);
-
-  useEffect(() => {
-    if (!uiPrefsHydrated || !rememberUiPreferences) {
-      return;
-    }
-    writeStoredDebugSettings({
-      wireframe: debugWireframe,
-      wireframeOnly: debugWireframeOnly,
-      vertexLabels: debugShowVertexIndices,
-      faceLabels: debugShowFaceIndices,
-      orphans: debugHighlightOrphans,
-      degenerates: debugHighlightDegenerates
-    });
-  }, [
-    debugHighlightDegenerates,
-    debugHighlightOrphans,
-    debugShowFaceIndices,
-    debugShowVertexIndices,
-    debugWireframe,
-    debugWireframeOnly
-    ,
-    rememberUiPreferences,
-    uiPrefsHydrated
-  ]);
 
   const applyParsedResult = useCallback(
     (parsed: ParseResult, source: string, action: ParseAction, parsedFormat: MeshSourceFormat): void => {
@@ -1020,61 +967,6 @@ export function App(): JSX.Element {
       });
     },
     [isLargeSourceDeferred]
-  );
-
-  const handleLeftPanelResizePointerDown = useCallback(
-    (event: ReactPointerEvent<HTMLDivElement>) => {
-      if (event.button !== 0) {
-        return;
-      }
-      event.preventDefault();
-      event.stopPropagation();
-
-      const startX = event.clientX;
-      const startWidth = leftPanelWidth;
-      let didDrag = false;
-
-      setIsLeftPanelResizing(true);
-      const previousCursor = document.body.style.cursor;
-      const previousUserSelect = document.body.style.userSelect;
-      document.body.style.cursor = 'col-resize';
-      document.body.style.userSelect = 'none';
-
-      const cleanup = (): void => {
-        setIsLeftPanelResizing(false);
-        document.body.style.cursor = previousCursor;
-        document.body.style.userSelect = previousUserSelect;
-        window.removeEventListener('pointermove', handlePointerMove);
-        window.removeEventListener('pointerup', handlePointerUp);
-      };
-
-      const handlePointerMove = (moveEvent: PointerEvent): void => {
-        const delta = moveEvent.clientX - startX;
-        if (!didDrag && Math.abs(delta) >= LEFT_PANEL_RESIZE_CLICK_DRAG_THRESHOLD_PX) {
-          didDrag = true;
-        }
-        if (!didDrag) {
-          return;
-        }
-        setLeftPanelWidth(clampLeftPanelWidth(startWidth + delta));
-      };
-
-      const handlePointerUp = (): void => {
-        cleanup();
-        if (didDrag) {
-          return;
-        }
-        setLeftPanelWidth((current) => {
-          const expandedWidth = getLeftPanelExpandedWidth();
-          const isExpanded = Math.abs(current - expandedWidth) <= LEFT_PANEL_RESIZE_CLICK_DRAG_THRESHOLD_PX;
-          return isExpanded ? LEFT_PANEL_DEFAULT_WIDTH : expandedWidth;
-        });
-      };
-
-      window.addEventListener('pointermove', handlePointerMove);
-      window.addEventListener('pointerup', handlePointerUp, { once: true });
-    },
-    [clampLeftPanelWidth, getLeftPanelExpandedWidth, leftPanelWidth]
   );
 
   function handleSolidColorPresetChange(value: string): void {
