@@ -18,9 +18,9 @@ export default defineConfig({
     }
   },
   resolve: {
+    dedupe: ['three'],
     alias: {
       '@': '/src'
     }
   }
 });
-
