@@ -11,17 +11,12 @@ import {
 } from 'react';
 import { Badge } from './components/ui/badge';
 import { Button } from './components/ui/button';
-import { Input } from './components/ui/input';
 import { Label } from './components/ui/label';
 import { Switch } from './components/ui/switch';
 import {
   SidebarProvider,
   useSidebar
 } from './components/ui/sidebar';
-import {
-  ZoomIn,
-  ZoomOut
-} from 'lucide-react';
 import { exportGltf, type GltfIndexMode } from './core/exporters/gltf';
 import { exportObj } from './core/exporters/obj';
 import { exportVtx } from './core/exporters/vtx';
@@ -31,16 +26,13 @@ import { parseMesh, type ParseProgressStage } from './core/parser/parseMesh';
 import { parseByFormat } from './core/parser/parseByFormat';
 import { detectFormatFromText, resolveInputFormat, type MeshSourceFormat, type ParseInputFormat } from './core/parser/sourceFormat';
 import type { ParseAction, ParseWorkerMessage, ParseWorkerRequest } from './core/parser/workerProtocol';
-import { MeshViewport } from './viewer/MeshViewport';
 import { OptionsSidebar } from './features/options-sidebar/options-sidebar';
 import { SourceWorkspacePanel } from './features/source-panel/source-workspace-panel';
-import { StatusDiagnosticsPanel } from './features/status/status-diagnostics-panel';
+import { ViewportPane } from './features/viewport-pane/viewport-pane';
 import {
   CAMERA_RADIUS_MAX,
   CAMERA_RADIUS_MIN,
   KEYBOARD_ROTATION_STEP,
-  ROTATION_X_MAX,
-  ROTATION_X_MIN,
   ZOOM_PERCENT_STEP,
   clampRotationX,
   clampZoomPercent,
@@ -1542,176 +1534,61 @@ export function App(): JSX.Element {
           />
         </div>
 
-        <section
-          className="relative min-w-0 flex-1 bg-muted/20 p-2"
-          onPointerDown={handleViewportPointerDown}
-          onPointerMove={handleViewportPointerMove}
-          onPointerUp={handleViewportPointerUp}
-          onPointerCancel={handleViewportPointerUp}
-          onDoubleClick={handleViewportDoubleClick}
-        >
-          <div className="relative h-full w-full">
-            <MeshViewport
-              mesh={meshVisible ? result?.mesh ?? null : null}
-              projection={projection}
-              culling={culling}
-              handedness={handedness}
-              winding={winding}
-              shading={shading}
-              colorMode={colorMode}
-              solidColor={solidColor}
-              debugWireframe={debugWireframe}
-              debugWireframeOnly={debugWireframeOnly}
-              debugShowVertexIndices={debugShowVertexIndices}
-              debugShowFaceIndices={debugShowFaceIndices}
-              debugHighlightOrphans={debugHighlightOrphans}
-              debugHighlightDegenerates={debugHighlightDegenerates}
-              rotationX={rotationX}
-              rotationY={rotationY}
-              cameraRadiusScale={cameraRadiusScale}
-              debugLabelSourceRowsEnabled={sourceFormat === 'vtx' || sourceFormat === 'obj'}
-              onDebugLabelPick={handleDebugLabelPick}
-            />
-
-            <div data-viewport-control="true" className="absolute bottom-3 right-3 z-30">
-              <Button variant="outline" size="sm" className="h-7 bg-card/80 backdrop-blur-sm" onClick={handleResetRenderSettings}>
-                Reset View
-              </Button>
-            </div>
-
-            <div
-              data-viewport-control="true"
-              className="absolute bottom-3 left-1/2 z-20 w-[300px] -translate-x-1/2 rounded-md border border-border bg-card/70 p-2 shadow"
-            >
-              <div className="flex items-center gap-2">
-                <input
-                  type="range"
-                  min={-180}
-                  max={180}
-                  step={1}
-                  value={rotationY}
-                  onChange={(e) => setRotationY(wrapRotationY(Number(e.target.value)))}
-                  className="min-w-0 flex-1"
-                />
-                <Input
-                  id="rotation-y"
-                  type="text"
-                  inputMode="decimal"
-                  step={1}
-                  value={rotationYInput}
-                  onChange={(e) => handleRotationYInputChange(e.target.value)}
-                  onBlur={handleRotationYBlur}
-                  className="no-spinner h-7 w-[4em] px-0 text-right text-xs tabular-nums"
-                />
-              </div>
-            </div>
-
-            <div
-              data-viewport-control="true"
-              className="absolute left-3 top-1/2 z-20 w-[78px] -translate-y-1/2 rounded-md border border-border bg-card/70 p-2 shadow"
-            >
-              <div className="flex flex-col items-center gap-2">
-                <div className="flex h-32 items-center">
-                  <input
-                    type="range"
-                    min={ROTATION_X_MIN}
-                    max={ROTATION_X_MAX}
-                    step={1}
-                    value={rotationX}
-                    onChange={(e) => setRotationX(clampRotationX(Number(e.target.value)))}
-                    className="w-28 -rotate-90"
-                  />
-                </div>
-                <Input
-                  id="rotation-x"
-                  type="text"
-                  inputMode="decimal"
-                  step={1}
-                  value={rotationXInput}
-                  onChange={(e) => handleRotationXInputChange(e.target.value)}
-                  onBlur={handleRotationXBlur}
-                  className="no-spinner h-7 w-[4ch] px-0 text-right text-xs tabular-nums"
-                />
-              </div>
-            </div>
-
-            <div
-              data-viewport-control="true"
-              className="absolute right-3 top-3 z-20 rounded-md border border-border bg-card/70 p-1.5 shadow"
-            >
-              <div className="flex items-center gap-1">
-                <span
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => adjustZoomPercentByStep(-1)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter' || event.key === ' ') {
-                      event.preventDefault();
-                      adjustZoomPercentByStep(-1);
-                    }
-                  }}
-                  aria-label="Zoom out"
-                  className="inline-flex h-6 w-6 cursor-pointer select-none items-center justify-center text-muted-foreground hover:text-foreground"
-                >
-                  <ZoomOut className="h-4 w-4" />
-                </span>
-                <input
-                  type="range"
-                  min={radiusToZoomPercent(CAMERA_RADIUS_MAX)}
-                  max={radiusToZoomPercent(CAMERA_RADIUS_MIN)}
-                  step={1}
-                  value={radiusToZoomPercent(cameraRadiusScale)}
-                  onChange={(e) => handleCameraRadiusSliderChange(e.target.value)}
-                  className="w-24"
-                />
-                <span
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => adjustZoomPercentByStep(1)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter' || event.key === ' ') {
-                      event.preventDefault();
-                      adjustZoomPercentByStep(1);
-                    }
-                  }}
-                  aria-label="Zoom in"
-                  className="inline-flex h-6 w-6 cursor-pointer select-none items-center justify-center text-muted-foreground hover:text-foreground"
-                >
-                  <ZoomIn className="h-4 w-4" />
-                </span>
-                <Input
-                  id="camera-zoom"
-                  type="text"
-                  inputMode="decimal"
-                  value={cameraRadiusInput}
-                  onChange={(e) => handleCameraRadiusChange(e.target.value)}
-                  onBlur={handleCameraRadiusBlur}
-                  className={`h-7 w-[4em] px-0 text-right text-xs tabular-nums ${cameraRadiusError ? 'border-red-500 focus-visible:ring-red-500' : ''}`}
-                />
-                <span className="text-xs text-muted-foreground">%</span>
-              </div>
-              {cameraRadiusError ? <p className="mt-1 max-w-[120px] text-xs text-red-600">{cameraRadiusError}</p> : null}
-            </div>
-
-            <StatusDiagnosticsPanel
-              open={statusPanelOpen}
-              statusIsError={statusIsError}
-              statusNote={statusNote}
-              errorCount={errorCount}
-              warningCount={warningCount}
-              selectedFileName={selectedFileName}
-              sourceLabel={FORMAT_LABEL[sourceFormat]}
-              hasUnsavedTargets={unsavedTargets.length > 0}
-              unsavedSummary={unsavedSummary}
-              isReadingFile={isReadingFile}
-              fileLoadProgress={fileLoadProgress}
-              isParsing={isParsing}
-              parseProgress={parseProgress}
-              parseProgressStageLabel={formatParseStage(parseProgressStage)}
-              diagnostics={diagnostics}
-            />
-          </div>
-        </section>
+        <ViewportPane
+          mesh={meshVisible ? result?.mesh ?? null : null}
+          sourceFormat={sourceFormat}
+          projection={projection}
+          culling={culling}
+          handedness={handedness}
+          winding={winding}
+          shading={shading}
+          colorMode={colorMode}
+          solidColor={solidColor}
+          debugWireframe={debugWireframe}
+          debugWireframeOnly={debugWireframeOnly}
+          debugShowVertexIndices={debugShowVertexIndices}
+          debugShowFaceIndices={debugShowFaceIndices}
+          debugHighlightOrphans={debugHighlightOrphans}
+          debugHighlightDegenerates={debugHighlightDegenerates}
+          rotationX={rotationX}
+          rotationY={rotationY}
+          cameraRadiusScale={cameraRadiusScale}
+          onDebugLabelPick={handleDebugLabelPick}
+          onViewportPointerDown={handleViewportPointerDown}
+          onViewportPointerMove={handleViewportPointerMove}
+          onViewportPointerUp={handleViewportPointerUp}
+          onViewportDoubleClick={handleViewportDoubleClick}
+          onResetView={handleResetRenderSettings}
+          rotationYInput={rotationYInput}
+          onRotationYInputChange={handleRotationYInputChange}
+          onRotationYBlur={handleRotationYBlur}
+          onRotationYChange={setRotationY}
+          rotationXInput={rotationXInput}
+          onRotationXInputChange={handleRotationXInputChange}
+          onRotationXBlur={handleRotationXBlur}
+          onRotationXChange={setRotationX}
+          onZoomStep={adjustZoomPercentByStep}
+          onCameraRadiusSliderChange={handleCameraRadiusSliderChange}
+          cameraRadiusInput={cameraRadiusInput}
+          onCameraRadiusInputChange={handleCameraRadiusChange}
+          onCameraRadiusBlur={handleCameraRadiusBlur}
+          cameraRadiusError={cameraRadiusError}
+          statusPanelOpen={statusPanelOpen}
+          statusIsError={statusIsError}
+          statusNote={statusNote}
+          errorCount={errorCount}
+          warningCount={warningCount}
+          selectedFileName={selectedFileName}
+          sourceLabel={FORMAT_LABEL[sourceFormat]}
+          hasUnsavedTargets={unsavedTargets.length > 0}
+          unsavedSummary={unsavedSummary}
+          isReadingFile={isReadingFile}
+          fileLoadProgress={fileLoadProgress}
+          isParsing={isParsing}
+          parseProgress={parseProgress}
+          parseProgressStageLabel={formatParseStage(parseProgressStage)}
+          diagnostics={diagnostics}
+        />
 
         <OptionsSidebar
           optionsPanelOpen={optionsPanelOpen}
