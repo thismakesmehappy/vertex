@@ -4,6 +4,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState
@@ -109,6 +110,8 @@ const FORMAT_LABEL: Record<MeshSourceFormat, string> = {
 const LARGE_EDITOR_TEXT_THRESHOLD = 1_000_000;
 const LEFT_PANEL_DEFAULT_WIDTH = 340;
 const LEFT_PANEL_RESIZE_CLICK_DRAG_THRESHOLD_PX = 4;
+const LEFT_PANEL_WIDTH_STORAGE_KEY = 'vertex:left-panel-width';
+const DEBUG_SETTINGS_STORAGE_KEY = 'vertex:debug-settings';
 const ROTATION_X_MIN = -90;
 const ROTATION_X_MAX = 90;
 const CAMERA_RADIUS_MIN = 1;
@@ -117,6 +120,77 @@ const ZOOM_PERCENT_STEP = 10;
 const KEYBOARD_ROTATION_STEP = 5;
 
 type SolidColorPresetId = (typeof SOLID_COLOR_PRESETS)[number]['id'] | 'custom';
+
+type PersistedDebugSettings = {
+  wireframe?: boolean;
+  wireframeOnly?: boolean;
+  vertexLabels?: boolean;
+  faceLabels?: boolean;
+  orphans?: boolean;
+  degenerates?: boolean;
+};
+
+function isJsdomEnvironment(): boolean {
+  return typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent || '');
+}
+
+function canUseUiPersistence(): boolean {
+  return typeof window !== 'undefined' && !isJsdomEnvironment();
+}
+
+function readStoredLeftPanelWidth(): number | null {
+  if (!canUseUiPersistence()) {
+    return null;
+  }
+  try {
+    const raw = window.localStorage.getItem(LEFT_PANEL_WIDTH_STORAGE_KEY);
+    if (!raw) {
+      return null;
+    }
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredLeftPanelWidth(width: number): void {
+  if (!canUseUiPersistence()) {
+    return;
+  }
+  try {
+    window.localStorage.setItem(LEFT_PANEL_WIDTH_STORAGE_KEY, String(Math.round(width)));
+  } catch {
+    // ignore storage failures
+  }
+}
+
+function readStoredDebugSettings(): PersistedDebugSettings | null {
+  if (!canUseUiPersistence()) {
+    return null;
+  }
+  try {
+    const raw = window.localStorage.getItem(DEBUG_SETTINGS_STORAGE_KEY);
+    if (!raw) {
+      return null;
+    }
+    const parsed = JSON.parse(raw) as PersistedDebugSettings | null;
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredDebugSettings(settings: PersistedDebugSettings): void {
+  if (!canUseUiPersistence()) {
+    return;
+  }
+  try {
+    window.localStorage.setItem(DEBUG_SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+  } catch {
+    // ignore storage failures
+  }
+}
 
 function meshSupportsVertexColor(parsed: ParseResult | null): boolean {
   return Boolean(parsed?.mesh.attributes.some((attribute) => COLOR_ATTRIBUTE_NAMES.has(attribute.name)));
@@ -271,6 +345,7 @@ export function App(): JSX.Element {
   const [optionsPanelOpen, setOptionsPanelOpen] = useState<boolean>(false);
   const [statusPanelOpen, setStatusPanelOpen] = useState<boolean>(false);
   const [editorJumpRequest, setEditorJumpRequest] = useState<{ line: number; token: number } | null>(null);
+  const [uiPrefsHydrated, setUiPrefsHydrated] = useState<boolean>(false);
   const [leftPanelWidth, setLeftPanelWidth] = useState<number>(() => {
     if (typeof window === 'undefined') {
       return LEFT_PANEL_DEFAULT_WIDTH;
@@ -415,6 +490,55 @@ export function App(): JSX.Element {
       window.removeEventListener('resize', handleResize);
     };
   }, [clampLeftPanelWidth]);
+
+  useLayoutEffect(() => {
+    const storedWidth = readStoredLeftPanelWidth();
+    if (storedWidth !== null) {
+      setLeftPanelWidth(clampLeftPanelWidth(storedWidth));
+    }
+
+    const storedDebug = readStoredDebugSettings();
+    if (storedDebug) {
+      setDebugWireframe(Boolean(storedDebug.wireframe));
+      setDebugWireframeOnly(Boolean(storedDebug.wireframe) && Boolean(storedDebug.wireframeOnly));
+      setDebugShowVertexIndices(Boolean(storedDebug.vertexLabels));
+      setDebugShowFaceIndices(Boolean(storedDebug.faceLabels));
+      setDebugHighlightOrphans(Boolean(storedDebug.orphans));
+      setDebugHighlightDegenerates(Boolean(storedDebug.degenerates));
+    }
+
+    setUiPrefsHydrated(true);
+  }, [clampLeftPanelWidth]);
+
+  useEffect(() => {
+    if (!uiPrefsHydrated) {
+      return;
+    }
+    writeStoredLeftPanelWidth(leftPanelWidth);
+  }, [leftPanelWidth, uiPrefsHydrated]);
+
+  useEffect(() => {
+    if (!uiPrefsHydrated) {
+      return;
+    }
+    writeStoredDebugSettings({
+      wireframe: debugWireframe,
+      wireframeOnly: debugWireframeOnly,
+      vertexLabels: debugShowVertexIndices,
+      faceLabels: debugShowFaceIndices,
+      orphans: debugHighlightOrphans,
+      degenerates: debugHighlightDegenerates
+    });
+  }, [
+    debugHighlightDegenerates,
+    debugHighlightOrphans,
+    debugShowFaceIndices,
+    debugShowVertexIndices,
+    debugWireframe,
+    debugWireframeOnly
+    ,
+    uiPrefsHydrated
+  ]);
 
   const applyParsedResult = useCallback(
     (parsed: ParseResult, source: string, action: ParseAction, parsedFormat: MeshSourceFormat): void => {
