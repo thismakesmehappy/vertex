@@ -18,13 +18,15 @@ import {
 import type { MeshData } from '../core/mesh/types';
 import { VIEWPORT_STYLE, VIEWPORT_STYLE_REV } from './viewportStyle';
 import { buildRenderData, readPosition, type RenderData } from './render-data';
-
-type ProjectionMode = 'perspective' | 'orthographic';
-type CullingMode = 'none' | 'back' | 'front';
-type HandednessMode = 'right-handed' | 'left-handed';
-type WindingMode = 'CCW' | 'CW';
-type ShadingMode = 'unlit' | 'flat' | 'smooth';
-type ColorMode = 'solid' | 'per-vertex' | 'normals';
+import type {
+  ColorMode,
+  CullingMode,
+  DebugLabelPick,
+  HandednessMode,
+  ProjectionMode,
+  ShadingMode,
+  WindingMode
+} from '../features/viewer-types';
 
 type MeshViewportProps = {
   mesh: MeshData | null;
@@ -45,7 +47,7 @@ type MeshViewportProps = {
   rotationY: number;
   cameraRadiusScale: number;
   debugLabelSourceRowsEnabled?: boolean;
-  onDebugLabelPick?: (pick: { kind: 'vertex' | 'face'; index: number; sourceLine: number }) => void;
+  onDebugLabelPick?: (pick: DebugLabelPick) => void;
 };
 
 const HTML_OVERLAY_Z_INDEX_RANGE: [number, number] = [10, 0];
@@ -469,7 +471,7 @@ function DebugIndexOverlay({
   occludeTargets?: Array<{ current: Object3D | null }>;
   styleRev: string;
   labelSourceRowsEnabled?: boolean;
-  onLabelPick?: (pick: { kind: 'vertex' | 'face'; index: number; sourceLine: number }) => void;
+  onLabelPick?: (pick: DebugLabelPick) => void;
 }): JSX.Element {
   const [hoveredLabelId, setHoveredLabelId] = useState<string | null>(null);
   const { vertexLabels, faceLabels } = useMemo(() => {
@@ -866,7 +868,7 @@ function MeshScene({
   rotationY: number;
   cameraRadiusScale: number;
   debugLabelSourceRowsEnabled?: boolean;
-  onDebugLabelPick?: (pick: { kind: 'vertex' | 'face'; index: number; sourceLine: number }) => void;
+  onDebugLabelPick?: (pick: DebugLabelPick) => void;
 }): JSX.Element {
   const meshOccluderRef = useRef<ThreeMesh | null>(null);
   const styleRev = VIEWPORT_STYLE_REV;

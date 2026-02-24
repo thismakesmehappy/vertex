@@ -1,26 +1,14 @@
-import { useMemo, type CSSProperties } from 'react';
+import type { CSSProperties } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import {
-  ArrowLeft,
-  ArrowLeftRight,
-  ArrowRight,
   Bug,
   Circle,
   CircleOff,
-  Droplets,
-  Eye,
   Focus,
   Grid3x3,
-  Palette,
   Pipette,
-  RotateCcw,
-  RotateCw,
-  Scan,
-  Shield,
-  ShieldOff,
   SlidersHorizontal,
   Square,
-  Sun,
   Triangle,
   TriangleAlert
 } from 'lucide-react';
@@ -36,20 +24,24 @@ import {
 import { ToggleGroup, ToggleGroupItem } from '../../components/ui/toggle-group';
 import { ScrollArea } from '../../components/ui/scroll-area';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../components/ui/tooltip';
-
-type ProjectionMode = 'perspective' | 'orthographic';
-type CullingMode = 'none' | 'back' | 'front';
-type HandednessMode = 'right-handed' | 'left-handed';
-type WindingMode = 'CCW' | 'CW';
-type ShadingMode = 'unlit' | 'flat' | 'smooth';
-type ColorMode = 'solid' | 'per-vertex' | 'normals';
-
-type IconOption<TValue extends string> = {
-  value: TValue;
-  label: string;
-  icon: LucideIcon;
-  disabled?: boolean;
-};
+import type {
+  ColorMode,
+  CullingMode,
+  HandednessMode,
+  ProjectionMode,
+  ShadingMode,
+  WindingMode
+} from '../viewer-types';
+import {
+  CULLING_OPTIONS,
+  type IconOption,
+  getColorModeOptions,
+  HANDEDNESS_GROUP_ICON,
+  HANDEDNESS_OPTIONS,
+  PROJECTION_OPTIONS,
+  SHADING_OPTIONS,
+  WINDING_OPTIONS
+} from './option-definitions';
 
 type SolidColorPreset = {
   id: string;
@@ -382,51 +374,7 @@ export function OptionsSidebar({
   onDebugHighlightDegeneratesChange,
   onClearDebug
 }: OptionsSidebarProps): JSX.Element {
-  const projectionOptions: IconOption<ProjectionMode>[] = useMemo(
-    () => [
-      { value: 'perspective', label: 'Perspective', icon: Eye },
-      { value: 'orthographic', label: 'Orthographic', icon: Square }
-    ],
-    []
-  );
-  const shadingOptions: IconOption<ShadingMode>[] = useMemo(
-    () => [
-      { value: 'unlit', label: 'Unlit', icon: Sun },
-      { value: 'flat', label: 'Flat', icon: Square },
-      { value: 'smooth', label: 'Smooth', icon: Circle }
-    ],
-    []
-  );
-  const cullingOptions: IconOption<CullingMode>[] = useMemo(
-    () => [
-      { value: 'none', label: 'None', icon: CircleOff },
-      { value: 'back', label: 'Back', icon: Shield },
-      { value: 'front', label: 'Front', icon: ShieldOff }
-    ],
-    []
-  );
-  const handednessOptions: IconOption<HandednessMode>[] = useMemo(
-    () => [
-      { value: 'right-handed', label: 'Right', icon: ArrowRight },
-      { value: 'left-handed', label: 'Left', icon: ArrowLeft }
-    ],
-    []
-  );
-  const windingOptions: IconOption<WindingMode>[] = useMemo(
-    () => [
-      { value: 'CCW', label: 'CCW', icon: RotateCcw },
-      { value: 'CW', label: 'CW', icon: RotateCw }
-    ],
-    []
-  );
-  const colorModeOptions: IconOption<ColorMode>[] = useMemo(
-    () => [
-      { value: 'per-vertex', label: 'Vertex', icon: Palette, disabled: !hasVertexColor },
-      { value: 'normals', label: 'Normal', icon: Scan, disabled: !hasNormals },
-      { value: 'solid', label: 'Solid', icon: Droplets }
-    ],
-    [hasNormals, hasVertexColor]
-  );
+  const colorModeOptions = getColorModeOptions(hasVertexColor, hasNormals);
 
   function renderToggleItem<TValue extends string>(
     groupLabel: string,
@@ -474,7 +422,7 @@ export function OptionsSidebar({
     groupIcon: LucideIcon;
     value: TValue;
     onValueChange: (value: TValue) => void;
-    options: IconOption<TValue>[];
+    options: readonly IconOption<TValue>[];
   }): JSX.Element {
     const GroupIcon = config.groupIcon;
 
@@ -549,47 +497,47 @@ export function OptionsSidebar({
           <div className="space-y-3 p-3 text-xs group-data-[collapsible=icon]:px-2">
             {renderOptionSection({
               groupLabel: 'Projection',
-              groupIcon: Eye,
+              groupIcon: PROJECTION_OPTIONS[0].icon,
               value: projection,
               onValueChange: onProjectionChange,
-              options: projectionOptions
+              options: PROJECTION_OPTIONS
             })}
 
             {renderOptionSection({
               groupLabel: 'Shading',
-              groupIcon: Sun,
+              groupIcon: SHADING_OPTIONS[0].icon,
               value: shading,
               onValueChange: onShadingChange,
-              options: shadingOptions
+              options: SHADING_OPTIONS
             })}
 
             {renderOptionSection({
               groupLabel: 'Culling',
-              groupIcon: Shield,
+              groupIcon: CULLING_OPTIONS[1].icon,
               value: culling,
               onValueChange: onCullingChange,
-              options: cullingOptions
+              options: CULLING_OPTIONS
             })}
 
             {renderOptionSection({
               groupLabel: 'Handedness',
-              groupIcon: ArrowLeftRight,
+              groupIcon: HANDEDNESS_GROUP_ICON,
               value: handedness,
               onValueChange: onHandednessChange,
-              options: handednessOptions
+              options: HANDEDNESS_OPTIONS
             })}
 
             {renderOptionSection({
               groupLabel: 'Winding',
-              groupIcon: RotateCcw,
+              groupIcon: WINDING_OPTIONS[0].icon,
               value: winding,
               onValueChange: onWindingChange,
-              options: windingOptions
+              options: WINDING_OPTIONS
             })}
 
             {renderOptionSection({
               groupLabel: 'Color Mode',
-              groupIcon: Palette,
+              groupIcon: colorModeOptions[2].icon,
               value: colorMode,
               onValueChange: onColorModeChange,
               options: colorModeOptions

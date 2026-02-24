@@ -29,6 +29,14 @@ import type { ParseAction, ParseWorkerMessage, ParseWorkerRequest } from './core
 import { OptionsSidebar } from './features/options-sidebar/options-sidebar';
 import { SourceWorkspacePanel } from './features/source-panel/source-workspace-panel';
 import { ViewportPane } from './features/viewport-pane/viewport-pane';
+import type {
+  ColorMode,
+  CullingMode,
+  HandednessMode,
+  ProjectionMode,
+  ShadingMode,
+  WindingMode
+} from './features/viewer-types';
 import {
   CAMERA_RADIUS_MAX,
   CAMERA_RADIUS_MIN,
@@ -52,12 +60,6 @@ import {
   writeStoredRememberUiPreference
 } from './app/ui-preferences';
 
-type ProjectionMode = 'perspective' | 'orthographic';
-type CullingMode = 'none' | 'back' | 'front';
-type HandednessMode = 'right-handed' | 'left-handed';
-type WindingMode = 'CCW' | 'CW';
-type ShadingMode = 'unlit' | 'flat' | 'smooth';
-type ColorMode = 'solid' | 'per-vertex' | 'normals';
 type ExportFormat = 'vtx' | 'obj' | 'gltf';
 type ParseMode = 'manual' | 'auto';
 type WritableHandle = {
@@ -1537,57 +1539,71 @@ export function App(): JSX.Element {
         <ViewportPane
           mesh={meshVisible ? result?.mesh ?? null : null}
           sourceFormat={sourceFormat}
-          projection={projection}
-          culling={culling}
-          handedness={handedness}
-          winding={winding}
-          shading={shading}
-          colorMode={colorMode}
-          solidColor={solidColor}
-          debugWireframe={debugWireframe}
-          debugWireframeOnly={debugWireframeOnly}
-          debugShowVertexIndices={debugShowVertexIndices}
-          debugShowFaceIndices={debugShowFaceIndices}
-          debugHighlightOrphans={debugHighlightOrphans}
-          debugHighlightDegenerates={debugHighlightDegenerates}
-          rotationX={rotationX}
-          rotationY={rotationY}
-          cameraRadiusScale={cameraRadiusScale}
+          viewSettings={{
+            projection,
+            culling,
+            handedness,
+            winding,
+            shading,
+            colorMode,
+            solidColor
+          }}
+          debugSettings={{
+            wireframe: debugWireframe,
+            wireframeOnly: debugWireframeOnly,
+            showVertexIndices: debugShowVertexIndices,
+            showFaceIndices: debugShowFaceIndices,
+            highlightOrphans: debugHighlightOrphans,
+            highlightDegenerates: debugHighlightDegenerates
+          }}
+          cameraState={{
+            rotationX,
+            rotationY,
+            cameraRadiusScale
+          }}
           onDebugLabelPick={handleDebugLabelPick}
-          onViewportPointerDown={handleViewportPointerDown}
-          onViewportPointerMove={handleViewportPointerMove}
-          onViewportPointerUp={handleViewportPointerUp}
-          onViewportDoubleClick={handleViewportDoubleClick}
-          onResetView={handleResetRenderSettings}
-          rotationYInput={rotationYInput}
-          onRotationYInputChange={handleRotationYInputChange}
-          onRotationYBlur={handleRotationYBlur}
-          onRotationYChange={setRotationY}
-          rotationXInput={rotationXInput}
-          onRotationXInputChange={handleRotationXInputChange}
-          onRotationXBlur={handleRotationXBlur}
-          onRotationXChange={setRotationX}
-          onZoomStep={adjustZoomPercentByStep}
-          onCameraRadiusSliderChange={handleCameraRadiusSliderChange}
-          cameraRadiusInput={cameraRadiusInput}
-          onCameraRadiusInputChange={handleCameraRadiusChange}
-          onCameraRadiusBlur={handleCameraRadiusBlur}
-          cameraRadiusError={cameraRadiusError}
-          statusPanelOpen={statusPanelOpen}
-          statusIsError={statusIsError}
-          statusNote={statusNote}
-          errorCount={errorCount}
-          warningCount={warningCount}
-          selectedFileName={selectedFileName}
-          sourceLabel={FORMAT_LABEL[sourceFormat]}
-          hasUnsavedTargets={unsavedTargets.length > 0}
-          unsavedSummary={unsavedSummary}
-          isReadingFile={isReadingFile}
-          fileLoadProgress={fileLoadProgress}
-          isParsing={isParsing}
-          parseProgress={parseProgress}
-          parseProgressStageLabel={formatParseStage(parseProgressStage)}
-          diagnostics={diagnostics}
+          interactionHandlers={{
+            onViewportPointerDown: handleViewportPointerDown,
+            onViewportPointerMove: handleViewportPointerMove,
+            onViewportPointerUp: handleViewportPointerUp,
+            onViewportDoubleClick: handleViewportDoubleClick
+          }}
+          hudActions={{
+            onResetView: handleResetRenderSettings,
+            onRotationYChange: setRotationY,
+            onRotationXChange: setRotationX,
+            onZoomStep: adjustZoomPercentByStep,
+            onCameraRadiusSliderChange: handleCameraRadiusSliderChange
+          }}
+          cameraUi={{
+            rotationYInput,
+            onRotationYInputChange: handleRotationYInputChange,
+            onRotationYBlur: handleRotationYBlur,
+            rotationXInput,
+            onRotationXInputChange: handleRotationXInputChange,
+            onRotationXBlur: handleRotationXBlur,
+            cameraRadiusInput,
+            onCameraRadiusInputChange: handleCameraRadiusChange,
+            onCameraRadiusBlur: handleCameraRadiusBlur,
+            cameraRadiusError
+          }}
+          statusPanel={{
+            open: statusPanelOpen,
+            statusIsError,
+            statusNote,
+            errorCount,
+            warningCount,
+            selectedFileName,
+            sourceLabel: FORMAT_LABEL[sourceFormat],
+            hasUnsavedTargets: unsavedTargets.length > 0,
+            unsavedSummary,
+            isReadingFile,
+            fileLoadProgress,
+            isParsing,
+            parseProgress,
+            parseProgressStageLabel: formatParseStage(parseProgressStage),
+            diagnostics
+          }}
         />
 
         <OptionsSidebar

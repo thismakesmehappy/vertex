@@ -12,161 +12,112 @@ import {
   radiusToZoomPercent,
   wrapRotationY
 } from '../../app/viewport-math';
+import type {
+  DebugLabelPick,
+  ViewDebugSettings,
+  ViewRenderSettings,
+  ViewportCameraState
+} from '../viewer-types';
 import { MeshViewport } from '../../viewer/MeshViewport';
 import { StatusDiagnosticsPanel } from '../status/status-diagnostics-panel';
-
-type ProjectionMode = 'perspective' | 'orthographic';
-type CullingMode = 'none' | 'back' | 'front';
-type HandednessMode = 'right-handed' | 'left-handed';
-type WindingMode = 'CCW' | 'CW';
-type ShadingMode = 'unlit' | 'flat' | 'smooth';
-type ColorMode = 'solid' | 'per-vertex' | 'normals';
 
 type ViewportPaneProps = {
   mesh: MeshData | null;
   sourceFormat: 'unknown' | 'vtx' | 'obj' | 'gltf';
-  projection: ProjectionMode;
-  culling: CullingMode;
-  handedness: HandednessMode;
-  winding: WindingMode;
-  shading: ShadingMode;
-  colorMode: ColorMode;
-  solidColor: string;
-  debugWireframe: boolean;
-  debugWireframeOnly: boolean;
-  debugShowVertexIndices: boolean;
-  debugShowFaceIndices: boolean;
-  debugHighlightOrphans: boolean;
-  debugHighlightDegenerates: boolean;
-  rotationX: number;
-  rotationY: number;
-  cameraRadiusScale: number;
-  onDebugLabelPick: (pick: { kind: 'vertex' | 'face'; index: number; sourceLine: number }) => void;
-  onViewportPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void;
-  onViewportPointerMove: (event: ReactPointerEvent<HTMLDivElement>) => void;
-  onViewportPointerUp: (event: ReactPointerEvent<HTMLDivElement>) => void;
-  onViewportDoubleClick: (event: ReactMouseEvent<HTMLDivElement>) => void;
-  onResetView: () => void;
-  rotationYInput: string;
-  onRotationYInputChange: (value: string) => void;
-  onRotationYBlur: () => void;
-  onRotationYChange: (value: number) => void;
-  rotationXInput: string;
-  onRotationXInputChange: (value: string) => void;
-  onRotationXBlur: () => void;
-  onRotationXChange: (value: number) => void;
-  onZoomStep: (step: 1 | -1) => void;
-  onCameraRadiusSliderChange: (value: string) => void;
-  cameraRadiusInput: string;
-  onCameraRadiusInputChange: (value: string) => void;
-  onCameraRadiusBlur: () => void;
-  cameraRadiusError: string | null;
-  statusPanelOpen: boolean;
-  statusIsError: boolean;
-  statusNote: string;
-  errorCount: number;
-  warningCount: number;
-  selectedFileName: string;
-  sourceLabel: string;
-  hasUnsavedTargets: boolean;
-  unsavedSummary: string;
-  isReadingFile: boolean;
-  fileLoadProgress: number;
-  isParsing: boolean;
-  parseProgress: number;
-  parseProgressStageLabel: string;
-  diagnostics: Diagnostic[];
+  viewSettings: ViewRenderSettings;
+  debugSettings: ViewDebugSettings;
+  cameraState: ViewportCameraState;
+  onDebugLabelPick: (pick: DebugLabelPick) => void;
+  interactionHandlers: {
+    onViewportPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void;
+    onViewportPointerMove: (event: ReactPointerEvent<HTMLDivElement>) => void;
+    onViewportPointerUp: (event: ReactPointerEvent<HTMLDivElement>) => void;
+    onViewportDoubleClick: (event: ReactMouseEvent<HTMLDivElement>) => void;
+  };
+  hudActions: {
+    onResetView: () => void;
+    onRotationYChange: (value: number) => void;
+    onRotationXChange: (value: number) => void;
+    onZoomStep: (step: 1 | -1) => void;
+    onCameraRadiusSliderChange: (value: string) => void;
+  };
+  cameraUi: {
+    rotationYInput: string;
+    onRotationYInputChange: (value: string) => void;
+    onRotationYBlur: () => void;
+    rotationXInput: string;
+    onRotationXInputChange: (value: string) => void;
+    onRotationXBlur: () => void;
+    cameraRadiusInput: string;
+    onCameraRadiusInputChange: (value: string) => void;
+    onCameraRadiusBlur: () => void;
+    cameraRadiusError: string | null;
+  };
+  statusPanel: {
+    open: boolean;
+    statusIsError: boolean;
+    statusNote: string;
+    errorCount: number;
+    warningCount: number;
+    selectedFileName: string;
+    sourceLabel: string;
+    hasUnsavedTargets: boolean;
+    unsavedSummary: string;
+    isReadingFile: boolean;
+    fileLoadProgress: number;
+    isParsing: boolean;
+    parseProgress: number;
+    parseProgressStageLabel: string;
+    diagnostics: Diagnostic[];
+  };
 };
 
 export function ViewportPane({
   mesh,
   sourceFormat,
-  projection,
-  culling,
-  handedness,
-  winding,
-  shading,
-  colorMode,
-  solidColor,
-  debugWireframe,
-  debugWireframeOnly,
-  debugShowVertexIndices,
-  debugShowFaceIndices,
-  debugHighlightOrphans,
-  debugHighlightDegenerates,
-  rotationX,
-  rotationY,
-  cameraRadiusScale,
+  viewSettings,
+  debugSettings,
+  cameraState,
   onDebugLabelPick,
-  onViewportPointerDown,
-  onViewportPointerMove,
-  onViewportPointerUp,
-  onViewportDoubleClick,
-  onResetView,
-  rotationYInput,
-  onRotationYInputChange,
-  onRotationYBlur,
-  onRotationYChange,
-  rotationXInput,
-  onRotationXInputChange,
-  onRotationXBlur,
-  onRotationXChange,
-  onZoomStep,
-  onCameraRadiusSliderChange,
-  cameraRadiusInput,
-  onCameraRadiusInputChange,
-  onCameraRadiusBlur,
-  cameraRadiusError,
-  statusPanelOpen,
-  statusIsError,
-  statusNote,
-  errorCount,
-  warningCount,
-  selectedFileName,
-  sourceLabel,
-  hasUnsavedTargets,
-  unsavedSummary,
-  isReadingFile,
-  fileLoadProgress,
-  isParsing,
-  parseProgress,
-  parseProgressStageLabel,
-  diagnostics
+  interactionHandlers,
+  hudActions,
+  cameraUi,
+  statusPanel
 }: ViewportPaneProps): JSX.Element {
   return (
     <section
       className="relative min-w-0 flex-1 bg-muted/20 p-2"
-      onPointerDown={onViewportPointerDown}
-      onPointerMove={onViewportPointerMove}
-      onPointerUp={onViewportPointerUp}
-      onPointerCancel={onViewportPointerUp}
-      onDoubleClick={onViewportDoubleClick}
+      onPointerDown={interactionHandlers.onViewportPointerDown}
+      onPointerMove={interactionHandlers.onViewportPointerMove}
+      onPointerUp={interactionHandlers.onViewportPointerUp}
+      onPointerCancel={interactionHandlers.onViewportPointerUp}
+      onDoubleClick={interactionHandlers.onViewportDoubleClick}
     >
       <div className="relative h-full w-full">
         <MeshViewport
           mesh={mesh}
-          projection={projection}
-          culling={culling}
-          handedness={handedness}
-          winding={winding}
-          shading={shading}
-          colorMode={colorMode}
-          solidColor={solidColor}
-          debugWireframe={debugWireframe}
-          debugWireframeOnly={debugWireframeOnly}
-          debugShowVertexIndices={debugShowVertexIndices}
-          debugShowFaceIndices={debugShowFaceIndices}
-          debugHighlightOrphans={debugHighlightOrphans}
-          debugHighlightDegenerates={debugHighlightDegenerates}
-          rotationX={rotationX}
-          rotationY={rotationY}
-          cameraRadiusScale={cameraRadiusScale}
+          projection={viewSettings.projection}
+          culling={viewSettings.culling}
+          handedness={viewSettings.handedness}
+          winding={viewSettings.winding}
+          shading={viewSettings.shading}
+          colorMode={viewSettings.colorMode}
+          solidColor={viewSettings.solidColor}
+          debugWireframe={debugSettings.wireframe}
+          debugWireframeOnly={debugSettings.wireframeOnly}
+          debugShowVertexIndices={debugSettings.showVertexIndices}
+          debugShowFaceIndices={debugSettings.showFaceIndices}
+          debugHighlightOrphans={debugSettings.highlightOrphans}
+          debugHighlightDegenerates={debugSettings.highlightDegenerates}
+          rotationX={cameraState.rotationX}
+          rotationY={cameraState.rotationY}
+          cameraRadiusScale={cameraState.cameraRadiusScale}
           debugLabelSourceRowsEnabled={sourceFormat === 'vtx' || sourceFormat === 'obj'}
           onDebugLabelPick={onDebugLabelPick}
         />
 
         <div data-viewport-control="true" className="absolute bottom-3 right-3 z-30">
-          <Button variant="outline" size="sm" className="h-7 bg-card/80 backdrop-blur-sm" onClick={onResetView}>
+          <Button variant="outline" size="sm" className="h-7 bg-card/80 backdrop-blur-sm" onClick={hudActions.onResetView}>
             Reset View
           </Button>
         </div>
@@ -181,8 +132,8 @@ export function ViewportPane({
               min={-180}
               max={180}
               step={1}
-              value={rotationY}
-              onChange={(e) => onRotationYChange(wrapRotationY(Number(e.target.value)))}
+              value={cameraState.rotationY}
+              onChange={(e) => hudActions.onRotationYChange(wrapRotationY(Number(e.target.value)))}
               className="min-w-0 flex-1"
             />
             <Input
@@ -190,9 +141,9 @@ export function ViewportPane({
               type="text"
               inputMode="decimal"
               step={1}
-              value={rotationYInput}
-              onChange={(e) => onRotationYInputChange(e.target.value)}
-              onBlur={onRotationYBlur}
+              value={cameraUi.rotationYInput}
+              onChange={(e) => cameraUi.onRotationYInputChange(e.target.value)}
+              onBlur={cameraUi.onRotationYBlur}
               className="no-spinner h-7 w-[4em] px-0 text-right text-xs tabular-nums"
             />
           </div>
@@ -209,8 +160,8 @@ export function ViewportPane({
                 min={ROTATION_X_MIN}
                 max={ROTATION_X_MAX}
                 step={1}
-                value={rotationX}
-                onChange={(e) => onRotationXChange(clampRotationX(Number(e.target.value)))}
+                value={cameraState.rotationX}
+                onChange={(e) => hudActions.onRotationXChange(clampRotationX(Number(e.target.value)))}
                 className="w-28 -rotate-90"
               />
             </div>
@@ -219,9 +170,9 @@ export function ViewportPane({
               type="text"
               inputMode="decimal"
               step={1}
-              value={rotationXInput}
-              onChange={(e) => onRotationXInputChange(e.target.value)}
-              onBlur={onRotationXBlur}
+              value={cameraUi.rotationXInput}
+              onChange={(e) => cameraUi.onRotationXInputChange(e.target.value)}
+              onBlur={cameraUi.onRotationXBlur}
               className="no-spinner h-7 w-[4ch] px-0 text-right text-xs tabular-nums"
             />
           </div>
@@ -235,11 +186,11 @@ export function ViewportPane({
             <span
               role="button"
               tabIndex={0}
-              onClick={() => onZoomStep(-1)}
+              onClick={() => hudActions.onZoomStep(-1)}
               onKeyDown={(event) => {
                 if (event.key === 'Enter' || event.key === ' ') {
                   event.preventDefault();
-                  onZoomStep(-1);
+                  hudActions.onZoomStep(-1);
                 }
               }}
               aria-label="Zoom out"
@@ -252,18 +203,18 @@ export function ViewportPane({
               min={radiusToZoomPercent(CAMERA_RADIUS_MAX)}
               max={radiusToZoomPercent(CAMERA_RADIUS_MIN)}
               step={1}
-              value={radiusToZoomPercent(cameraRadiusScale)}
-              onChange={(e) => onCameraRadiusSliderChange(e.target.value)}
+              value={radiusToZoomPercent(cameraState.cameraRadiusScale)}
+              onChange={(e) => hudActions.onCameraRadiusSliderChange(e.target.value)}
               className="w-24"
             />
             <span
               role="button"
               tabIndex={0}
-              onClick={() => onZoomStep(1)}
+              onClick={() => hudActions.onZoomStep(1)}
               onKeyDown={(event) => {
                 if (event.key === 'Enter' || event.key === ' ') {
                   event.preventDefault();
-                  onZoomStep(1);
+                  hudActions.onZoomStep(1);
                 }
               }}
               aria-label="Zoom in"
@@ -275,32 +226,32 @@ export function ViewportPane({
               id="camera-zoom"
               type="text"
               inputMode="decimal"
-              value={cameraRadiusInput}
-              onChange={(e) => onCameraRadiusInputChange(e.target.value)}
-              onBlur={onCameraRadiusBlur}
-              className={`h-7 w-[4em] px-0 text-right text-xs tabular-nums ${cameraRadiusError ? 'border-red-500 focus-visible:ring-red-500' : ''}`}
+              value={cameraUi.cameraRadiusInput}
+              onChange={(e) => cameraUi.onCameraRadiusInputChange(e.target.value)}
+              onBlur={cameraUi.onCameraRadiusBlur}
+              className={`h-7 w-[4em] px-0 text-right text-xs tabular-nums ${cameraUi.cameraRadiusError ? 'border-red-500 focus-visible:ring-red-500' : ''}`}
             />
             <span className="text-xs text-muted-foreground">%</span>
           </div>
-          {cameraRadiusError ? <p className="mt-1 max-w-[120px] text-xs text-red-600">{cameraRadiusError}</p> : null}
+          {cameraUi.cameraRadiusError ? <p className="mt-1 max-w-[120px] text-xs text-red-600">{cameraUi.cameraRadiusError}</p> : null}
         </div>
 
         <StatusDiagnosticsPanel
-          open={statusPanelOpen}
-          statusIsError={statusIsError}
-          statusNote={statusNote}
-          errorCount={errorCount}
-          warningCount={warningCount}
-          selectedFileName={selectedFileName}
-          sourceLabel={sourceLabel}
-          hasUnsavedTargets={hasUnsavedTargets}
-          unsavedSummary={unsavedSummary}
-          isReadingFile={isReadingFile}
-          fileLoadProgress={fileLoadProgress}
-          isParsing={isParsing}
-          parseProgress={parseProgress}
-          parseProgressStageLabel={parseProgressStageLabel}
-          diagnostics={diagnostics}
+          open={statusPanel.open}
+          statusIsError={statusPanel.statusIsError}
+          statusNote={statusPanel.statusNote}
+          errorCount={statusPanel.errorCount}
+          warningCount={statusPanel.warningCount}
+          selectedFileName={statusPanel.selectedFileName}
+          sourceLabel={statusPanel.sourceLabel}
+          hasUnsavedTargets={statusPanel.hasUnsavedTargets}
+          unsavedSummary={statusPanel.unsavedSummary}
+          isReadingFile={statusPanel.isReadingFile}
+          fileLoadProgress={statusPanel.fileLoadProgress}
+          isParsing={statusPanel.isParsing}
+          parseProgress={statusPanel.parseProgress}
+          parseProgressStageLabel={statusPanel.parseProgressStageLabel}
+          diagnostics={statusPanel.diagnostics}
         />
       </div>
     </section>
