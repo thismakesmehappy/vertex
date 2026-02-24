@@ -79,40 +79,48 @@ type DebugControlsProps = {
 
 type OptionsSidebarProps = {
   optionsPanelOpen: boolean;
-  projection: ProjectionMode;
-  onProjectionChange: (value: ProjectionMode) => void;
-  shading: ShadingMode;
-  onShadingChange: (value: ShadingMode) => void;
-  culling: CullingMode;
-  onCullingChange: (value: CullingMode) => void;
-  handedness: HandednessMode;
-  onHandednessChange: (value: HandednessMode) => void;
-  winding: WindingMode;
-  onWindingChange: (value: WindingMode) => void;
-  colorMode: ColorMode;
-  onColorModeChange: (value: ColorMode) => void;
-  hasVertexColor: boolean;
-  hasNormals: boolean;
-  solidColorPresets: readonly SolidColorPreset[];
-  solidColorPreset: string;
-  solidColor: string;
-  solidColorInputRef: { current: HTMLInputElement | null };
-  onSolidColorPresetChange: (id: string) => void;
-  onSolidColorChange: (value: string) => void;
-  debugWireframe: boolean;
-  debugWireframeOnly: boolean;
-  debugShowVertexIndices: boolean;
-  debugShowFaceIndices: boolean;
-  debugHighlightOrphans: boolean;
-  debugHighlightDegenerates: boolean;
-  hasIndexedFaces: boolean;
-  onDebugWireframeChange: (value: boolean) => void;
-  onDebugWireframeOnlyChange: (value: boolean) => void;
-  onDebugShowVertexIndicesChange: (value: boolean) => void;
-  onDebugShowFaceIndicesChange: (value: boolean) => void;
-  onDebugHighlightOrphansChange: (value: boolean) => void;
-  onDebugHighlightDegeneratesChange: (value: boolean) => void;
-  onClearDebug: () => void;
+  view: {
+    projection: ProjectionMode;
+    shading: ShadingMode;
+    culling: CullingMode;
+    handedness: HandednessMode;
+    winding: WindingMode;
+    colorMode: ColorMode;
+    hasVertexColor: boolean;
+    hasNormals: boolean;
+    solidColorPresets: readonly SolidColorPreset[];
+    solidColorPreset: string;
+    solidColor: string;
+    solidColorInputRef: { current: HTMLInputElement | null };
+  };
+  actions: {
+    onProjectionChange: (value: ProjectionMode) => void;
+    onShadingChange: (value: ShadingMode) => void;
+    onCullingChange: (value: CullingMode) => void;
+    onHandednessChange: (value: HandednessMode) => void;
+    onWindingChange: (value: WindingMode) => void;
+    onColorModeChange: (value: ColorMode) => void;
+    onSolidColorPresetChange: (id: string) => void;
+    onSolidColorChange: (value: string) => void;
+  };
+  debug: {
+    wireframe: boolean;
+    wireframeOnly: boolean;
+    showVertexIndices: boolean;
+    showFaceIndices: boolean;
+    highlightOrphans: boolean;
+    highlightDegenerates: boolean;
+    hasIndexedFaces: boolean;
+  };
+  debugActions: {
+    onWireframeChange: (value: boolean) => void;
+    onWireframeOnlyChange: (value: boolean) => void;
+    onShowVertexIndicesChange: (value: boolean) => void;
+    onShowFaceIndicesChange: (value: boolean) => void;
+    onHighlightOrphansChange: (value: boolean) => void;
+    onHighlightDegeneratesChange: (value: boolean) => void;
+    onClearDebug: () => void;
+  };
 };
 
 function SolidColorControls({
@@ -339,41 +347,53 @@ function DebugControls({
 
 export function OptionsSidebar({
   optionsPanelOpen,
-  projection,
-  onProjectionChange,
-  shading,
-  onShadingChange,
-  culling,
-  onCullingChange,
-  handedness,
-  onHandednessChange,
-  winding,
-  onWindingChange,
-  colorMode,
-  onColorModeChange,
-  hasVertexColor,
-  hasNormals,
-  solidColorPresets,
-  solidColorPreset,
-  solidColor,
-  solidColorInputRef,
-  onSolidColorPresetChange,
-  onSolidColorChange,
-  debugWireframe,
-  debugWireframeOnly,
-  debugShowVertexIndices,
-  debugShowFaceIndices,
-  debugHighlightOrphans,
-  debugHighlightDegenerates,
-  hasIndexedFaces,
-  onDebugWireframeChange,
-  onDebugWireframeOnlyChange,
-  onDebugShowVertexIndicesChange,
-  onDebugShowFaceIndicesChange,
-  onDebugHighlightOrphansChange,
-  onDebugHighlightDegeneratesChange,
-  onClearDebug
+  view,
+  actions,
+  debug,
+  debugActions
 }: OptionsSidebarProps): JSX.Element {
+  const {
+    projection,
+    shading,
+    culling,
+    handedness,
+    winding,
+    colorMode,
+    hasVertexColor,
+    hasNormals,
+    solidColorPresets,
+    solidColorPreset,
+    solidColor,
+    solidColorInputRef
+  } = view;
+  const {
+    onProjectionChange,
+    onShadingChange,
+    onCullingChange,
+    onHandednessChange,
+    onWindingChange,
+    onColorModeChange,
+    onSolidColorPresetChange,
+    onSolidColorChange
+  } = actions;
+  const {
+    wireframe: debugWireframe,
+    wireframeOnly: debugWireframeOnly,
+    showVertexIndices: debugShowVertexIndices,
+    showFaceIndices: debugShowFaceIndices,
+    highlightOrphans: debugHighlightOrphans,
+    highlightDegenerates: debugHighlightDegenerates,
+    hasIndexedFaces
+  } = debug;
+  const {
+    onWireframeChange: onDebugWireframeChange,
+    onWireframeOnlyChange: onDebugWireframeOnlyChange,
+    onShowVertexIndicesChange: onDebugShowVertexIndicesChange,
+    onShowFaceIndicesChange: onDebugShowFaceIndicesChange,
+    onHighlightOrphansChange: onDebugHighlightOrphansChange,
+    onHighlightDegeneratesChange: onDebugHighlightDegeneratesChange,
+    onClearDebug
+  } = debugActions;
   const colorModeOptions = getColorModeOptions(hasVertexColor, hasNormals);
 
   function renderToggleItem<TValue extends string>(

@@ -1500,40 +1500,48 @@ export function App(): JSX.Element {
 
         <OptionsSidebar
           optionsPanelOpen={optionsPanelOpen}
-          projection={projection}
-          onProjectionChange={setProjection}
-          shading={shading}
-          onShadingChange={setShading}
-          culling={culling}
-          onCullingChange={setCulling}
-          handedness={handedness}
-          onHandednessChange={setHandedness}
-          winding={winding}
-          onWindingChange={setWinding}
-          colorMode={colorMode}
-          onColorModeChange={setColorMode}
-          hasVertexColor={hasVertexColor}
-          hasNormals={hasNormals}
-          solidColorPresets={SOLID_COLOR_PRESETS}
-          solidColorPreset={solidColorPreset}
-          solidColor={solidColor}
-          solidColorInputRef={solidColorInputRef}
-          onSolidColorPresetChange={handleSolidColorPresetChange}
-          onSolidColorChange={handleSolidColorChange}
-          debugWireframe={debugWireframe}
-          debugWireframeOnly={debugWireframeOnly}
-          debugShowVertexIndices={debugShowVertexIndices}
-          debugShowFaceIndices={debugShowFaceIndices}
-          debugHighlightOrphans={debugHighlightOrphans}
-          debugHighlightDegenerates={debugHighlightDegenerates}
-          hasIndexedFaces={hasIndexedFaces}
-          onDebugWireframeChange={setDebugWireframe}
-          onDebugWireframeOnlyChange={setDebugWireframeOnly}
-          onDebugShowVertexIndicesChange={setDebugShowVertexIndices}
-          onDebugShowFaceIndicesChange={setDebugShowFaceIndices}
-          onDebugHighlightOrphansChange={setDebugHighlightOrphans}
-          onDebugHighlightDegeneratesChange={setDebugHighlightDegenerates}
-          onClearDebug={clearDebugSettings}
+          view={{
+            projection,
+            shading,
+            culling,
+            handedness,
+            winding,
+            colorMode,
+            hasVertexColor,
+            hasNormals,
+            solidColorPresets: SOLID_COLOR_PRESETS,
+            solidColorPreset,
+            solidColor,
+            solidColorInputRef
+          }}
+          actions={{
+            onProjectionChange: setProjection,
+            onShadingChange: setShading,
+            onCullingChange: setCulling,
+            onHandednessChange: setHandedness,
+            onWindingChange: setWinding,
+            onColorModeChange: setColorMode,
+            onSolidColorPresetChange: handleSolidColorPresetChange,
+            onSolidColorChange: handleSolidColorChange
+          }}
+          debug={{
+            wireframe: debugWireframe,
+            wireframeOnly: debugWireframeOnly,
+            showVertexIndices: debugShowVertexIndices,
+            showFaceIndices: debugShowFaceIndices,
+            highlightOrphans: debugHighlightOrphans,
+            highlightDegenerates: debugHighlightDegenerates,
+            hasIndexedFaces
+          }}
+          debugActions={{
+            onWireframeChange: setDebugWireframe,
+            onWireframeOnlyChange: setDebugWireframeOnly,
+            onShowVertexIndicesChange: setDebugShowVertexIndices,
+            onShowFaceIndicesChange: setDebugShowFaceIndices,
+            onHighlightOrphansChange: setDebugHighlightOrphans,
+            onHighlightDegeneratesChange: setDebugHighlightDegenerates,
+            onClearDebug: clearDebugSettings
+          }}
         />
       </div>
       </SidebarProvider>
