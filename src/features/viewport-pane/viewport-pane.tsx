@@ -1,4 +1,4 @@
-import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react';
+import { Suspense, lazy, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { ZoomIn, ZoomOut } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
@@ -18,8 +18,12 @@ import type {
   ViewRenderSettings,
   ViewportCameraState
 } from '../viewer-types';
-import { MeshViewport } from '../../viewer/MeshViewport';
 import { StatusDiagnosticsPanel } from '../status/status-diagnostics-panel';
+
+const MeshViewport = lazy(async () => {
+  const module = await import('../../viewer/MeshViewport');
+  return { default: module.MeshViewport };
+});
 
 type ViewportPaneProps = {
   mesh: MeshData | null;
@@ -94,27 +98,35 @@ export function ViewportPane({
       onDoubleClick={interactionHandlers.onViewportDoubleClick}
     >
       <div className="relative h-full w-full">
-        <MeshViewport
-          mesh={mesh}
-          projection={viewSettings.projection}
-          culling={viewSettings.culling}
-          handedness={viewSettings.handedness}
-          winding={viewSettings.winding}
-          shading={viewSettings.shading}
-          colorMode={viewSettings.colorMode}
-          solidColor={viewSettings.solidColor}
-          debugWireframe={debugSettings.wireframe}
-          debugWireframeOnly={debugSettings.wireframeOnly}
-          debugShowVertexIndices={debugSettings.showVertexIndices}
-          debugShowFaceIndices={debugSettings.showFaceIndices}
-          debugHighlightOrphans={debugSettings.highlightOrphans}
-          debugHighlightDegenerates={debugSettings.highlightDegenerates}
-          rotationX={cameraState.rotationX}
-          rotationY={cameraState.rotationY}
-          cameraRadiusScale={cameraState.cameraRadiusScale}
-          debugLabelSourceRowsEnabled={sourceFormat === 'vtx' || sourceFormat === 'obj'}
-          onDebugLabelPick={onDebugLabelPick}
-        />
+        <Suspense
+          fallback={
+            <div className="grid h-full place-items-center rounded-lg border border-border bg-muted p-2 text-xs text-muted-foreground">
+              Loading viewport...
+            </div>
+          }
+        >
+          <MeshViewport
+            mesh={mesh}
+            projection={viewSettings.projection}
+            culling={viewSettings.culling}
+            handedness={viewSettings.handedness}
+            winding={viewSettings.winding}
+            shading={viewSettings.shading}
+            colorMode={viewSettings.colorMode}
+            solidColor={viewSettings.solidColor}
+            debugWireframe={debugSettings.wireframe}
+            debugWireframeOnly={debugSettings.wireframeOnly}
+            debugShowVertexIndices={debugSettings.showVertexIndices}
+            debugShowFaceIndices={debugSettings.showFaceIndices}
+            debugHighlightOrphans={debugSettings.highlightOrphans}
+            debugHighlightDegenerates={debugSettings.highlightDegenerates}
+            rotationX={cameraState.rotationX}
+            rotationY={cameraState.rotationY}
+            cameraRadiusScale={cameraState.cameraRadiusScale}
+            debugLabelSourceRowsEnabled={sourceFormat === 'vtx' || sourceFormat === 'obj'}
+            onDebugLabelPick={onDebugLabelPick}
+          />
+        </Suspense>
 
         <div data-viewport-control="true" className="absolute bottom-3 right-3 z-30">
           <Button variant="outline" size="sm" className="h-7 bg-card/80 backdrop-blur-sm" onClick={hudActions.onResetView}>

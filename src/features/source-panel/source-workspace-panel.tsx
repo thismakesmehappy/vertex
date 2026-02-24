@@ -1,4 +1,4 @@
-import type { ChangeEvent, RefObject } from 'react';
+import { Suspense, lazy, type ChangeEvent, type RefObject } from 'react';
 import { Alert, AlertDescription, AlertTitle } from '../../components/ui/alert';
 import { Button } from '../../components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/card';
@@ -7,7 +7,10 @@ import { Label } from '../../components/ui/label';
 import { NativeSelect, NativeSelectOption } from '../../components/ui/native-select';
 import { ScrollArea } from '../../components/ui/scroll-area';
 import { Toggle } from '../../components/ui/toggle';
-import { SourceCodeEditor } from '../../components/source-code-editor';
+const SourceCodeEditor = lazy(async () => {
+  const module = await import('../../components/source-code-editor');
+  return { default: module.SourceCodeEditor };
+});
 
 type SelectOption = {
   value: string;
@@ -301,12 +304,23 @@ export function SourceWorkspacePanel({
                   </AlertDescription>
                 </Alert>
               ) : (
-                <SourceCodeEditor
-                  ariaLabel="Editor"
-                  value={editorText}
-                  onChange={onEditorTextChange}
-                  jumpToLineRequest={editorJumpRequest}
-                />
+                <Suspense
+                  fallback={
+                    <textarea
+                      aria-label="Editor"
+                      className="h-[280px] w-full resize-none rounded-md border border-input bg-background px-3 py-2 font-mono text-xs text-muted-foreground"
+                      readOnly
+                      value={editorText}
+                    />
+                  }
+                >
+                  <SourceCodeEditor
+                    ariaLabel="Editor"
+                    value={editorText}
+                    onChange={onEditorTextChange}
+                    jumpToLineRequest={editorJumpRequest}
+                  />
+                </Suspense>
               )}
             </CardContent>
           </Card>
