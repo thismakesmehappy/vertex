@@ -79,14 +79,14 @@ const editorTheme = EditorView.theme({
     padding: '0 0.5rem 0 0.75rem'
   },
   '.cm-activeLine': {
-    backgroundColor: 'hsl(var(--primar) / 1)'
+    backgroundColor: 'hsl(var(--primary) / 0.1)'
   },
   '.cm-activeLineGutter': {
     backgroundColor: 'hsl(var(--primary) / 0.2)',
     color: 'hsl(var(--foreground))'
   },
   '.cm-selectionBackground, &.cm-focused .cm-selectionBackground, ::selection': {
-    backgroundColor: 'hsl(var(--accent) / 0.35) !important'
+    backgroundColor: 'hsl(var(--secondary) / 1) !important'
   },
   '.cm-cursor, .cm-dropCursor': {
     borderLeftColor: 'hsl(var(--foreground))'
