@@ -9,65 +9,56 @@ import {
   useRef,
   useState
 } from 'react';
-import { Alert, AlertDescription, AlertTitle } from './components/ui/alert';
 import { Badge } from './components/ui/badge';
 import { Button } from './components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './components/ui/card';
 import { Input } from './components/ui/input';
 import { Label } from './components/ui/label';
-import { NativeSelect, NativeSelectOption } from './components/ui/native-select';
-import { ScrollArea } from './components/ui/scroll-area';
-import { Separator } from './components/ui/separator';
 import { Switch } from './components/ui/switch';
 import {
-  Sidebar,
-  SidebarContent,
-  SidebarHeader,
   SidebarProvider,
-  SidebarSeparator,
-  SidebarTrigger,
   useSidebar
 } from './components/ui/sidebar';
-import { Toggle } from './components/ui/toggle';
-import { ToggleGroup, ToggleGroupItem } from './components/ui/toggle-group';
-import { Tooltip, TooltipContent, TooltipTrigger } from './components/ui/tooltip';
-import { SourceCodeEditor } from './components/source-code-editor';
-import type { LucideIcon } from 'lucide-react';
 import {
-  ArrowLeft,
-  ArrowLeftRight,
-  ArrowRight,
-  Bug,
-  Circle,
-  CircleOff,
-  Droplets,
-  Eye,
-  Focus,
-  Grid3x3,
-  Palette,
-  Pipette,
-  RotateCcw,
-  RotateCw,
-  Scan,
-  Shield,
-  ShieldOff,
-  SlidersHorizontal,
-  Square,
-  Sun,
-  Triangle,
-  TriangleAlert,
   ZoomIn,
   ZoomOut
 } from 'lucide-react';
 import { exportGltf, type GltfIndexMode } from './core/exporters/gltf';
 import { exportObj } from './core/exporters/obj';
 import { exportVtx } from './core/exporters/vtx';
+import { parseResultHasNormals, parseResultHasVertexColor } from './core/mesh/capabilities';
 import type { ParseResult } from './core/mesh/types';
 import { parseMesh, type ParseProgressStage } from './core/parser/parseMesh';
 import { parseByFormat } from './core/parser/parseByFormat';
 import { detectFormatFromText, resolveInputFormat, type MeshSourceFormat, type ParseInputFormat } from './core/parser/sourceFormat';
 import type { ParseAction, ParseWorkerMessage, ParseWorkerRequest } from './core/parser/workerProtocol';
 import { MeshViewport } from './viewer/MeshViewport';
+import { OptionsSidebar } from './features/options-sidebar/options-sidebar';
+import { SourceWorkspacePanel } from './features/source-panel/source-workspace-panel';
+import { StatusDiagnosticsPanel } from './features/status/status-diagnostics-panel';
+import {
+  CAMERA_RADIUS_MAX,
+  CAMERA_RADIUS_MIN,
+  KEYBOARD_ROTATION_STEP,
+  ROTATION_X_MAX,
+  ROTATION_X_MIN,
+  ZOOM_PERCENT_STEP,
+  clampRotationX,
+  clampZoomPercent,
+  formatRotationValue,
+  formatZoomPercentValue,
+  radiusToZoomPercent,
+  wrapRotationY,
+  zoomPercentToRadius
+} from './app/viewport-math';
+import {
+  clearStoredUiPreferences,
+  readStoredDebugSettings,
+  readStoredLeftPanelWidth,
+  readStoredRememberUiPreference,
+  writeStoredDebugSettings,
+  writeStoredLeftPanelWidth,
+  writeStoredRememberUiPreference
+} from './app/ui-preferences';
 
 type ProjectionMode = 'perspective' | 'orthographic';
 type CullingMode = 'none' | 'back' | 'front';
@@ -91,8 +82,6 @@ type FileLoadStatusMode = 'idle' | 'reading';
 
 type ConvertTargetFormat = 'vtx' | 'obj' | 'gltf';
 
-const COLOR_ATTRIBUTE_NAMES = new Set(['color3f', 'color4f', 'color3i', 'color4i']);
-
 const SOLID_COLOR_PRESETS = [
   { id: 'slate', label: 'slate', color: '#9ca3af' },
   { id: 'blue', label: 'blue', color: '#60a5fa' },
@@ -111,134 +100,8 @@ const FORMAT_LABEL: Record<MeshSourceFormat, string> = {
 const LARGE_EDITOR_TEXT_THRESHOLD = 1_000_000;
 const LEFT_PANEL_DEFAULT_WIDTH = 340;
 const LEFT_PANEL_RESIZE_CLICK_DRAG_THRESHOLD_PX = 4;
-const REMEMBER_UI_STORAGE_KEY = 'vertex:remember-ui';
-const LEFT_PANEL_WIDTH_STORAGE_KEY = 'vertex:left-panel-width';
-const DEBUG_SETTINGS_STORAGE_KEY = 'vertex:debug-settings';
-const ROTATION_X_MIN = -90;
-const ROTATION_X_MAX = 90;
-const CAMERA_RADIUS_MIN = 1;
-const CAMERA_RADIUS_MAX = 4;
-const ZOOM_PERCENT_STEP = 10;
-const KEYBOARD_ROTATION_STEP = 5;
 
 type SolidColorPresetId = (typeof SOLID_COLOR_PRESETS)[number]['id'] | 'custom';
-
-type PersistedDebugSettings = {
-  wireframe?: boolean;
-  wireframeOnly?: boolean;
-  vertexLabels?: boolean;
-  faceLabels?: boolean;
-  orphans?: boolean;
-  degenerates?: boolean;
-};
-
-function isJsdomEnvironment(): boolean {
-  return typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent || '');
-}
-
-function canUseUiPersistence(): boolean {
-  return typeof window !== 'undefined' && !isJsdomEnvironment();
-}
-
-function readStoredLeftPanelWidth(): number | null {
-  if (!canUseUiPersistence()) {
-    return null;
-  }
-  try {
-    const raw = window.localStorage.getItem(LEFT_PANEL_WIDTH_STORAGE_KEY);
-    if (!raw) {
-      return null;
-    }
-    const parsed = Number(raw);
-    return Number.isFinite(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
-function writeStoredLeftPanelWidth(width: number): void {
-  if (!canUseUiPersistence()) {
-    return;
-  }
-  try {
-    window.localStorage.setItem(LEFT_PANEL_WIDTH_STORAGE_KEY, String(Math.round(width)));
-  } catch {
-    // ignore storage failures
-  }
-}
-
-function readStoredDebugSettings(): PersistedDebugSettings | null {
-  if (!canUseUiPersistence()) {
-    return null;
-  }
-  try {
-    const raw = window.localStorage.getItem(DEBUG_SETTINGS_STORAGE_KEY);
-    if (!raw) {
-      return null;
-    }
-    const parsed = JSON.parse(raw) as PersistedDebugSettings | null;
-    return parsed && typeof parsed === 'object' ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
-function writeStoredDebugSettings(settings: PersistedDebugSettings): void {
-  if (!canUseUiPersistence()) {
-    return;
-  }
-  try {
-    window.localStorage.setItem(DEBUG_SETTINGS_STORAGE_KEY, JSON.stringify(settings));
-  } catch {
-    // ignore storage failures
-  }
-}
-
-function readStoredRememberUiPreference(): boolean {
-  if (!canUseUiPersistence()) {
-    return false;
-  }
-  try {
-    const raw = window.localStorage.getItem(REMEMBER_UI_STORAGE_KEY);
-    if (raw === null) {
-      return true;
-    }
-    return raw !== '0';
-  } catch {
-    return true;
-  }
-}
-
-function writeStoredRememberUiPreference(enabled: boolean): void {
-  if (!canUseUiPersistence()) {
-    return;
-  }
-  try {
-    window.localStorage.setItem(REMEMBER_UI_STORAGE_KEY, enabled ? '1' : '0');
-  } catch {
-    // ignore storage failures
-  }
-}
-
-function clearStoredUiPreferences(): void {
-  if (!canUseUiPersistence()) {
-    return;
-  }
-  try {
-    window.localStorage.removeItem(LEFT_PANEL_WIDTH_STORAGE_KEY);
-    window.localStorage.removeItem(DEBUG_SETTINGS_STORAGE_KEY);
-  } catch {
-    // ignore storage failures
-  }
-}
-
-function meshSupportsVertexColor(parsed: ParseResult | null): boolean {
-  return Boolean(parsed?.mesh.attributes.some((attribute) => COLOR_ATTRIBUTE_NAMES.has(attribute.name)));
-}
-
-function meshSupportsNormals(parsed: ParseResult | null): boolean {
-  return Boolean(parsed?.mesh.attributes.some((attribute) => attribute.name === 'normal3'));
-}
 
 function getPreferredColorMode(hasVertexColor: boolean, hasNormals: boolean): ColorMode {
   if (hasVertexColor) {
@@ -254,47 +117,6 @@ function findSolidColorPreset(color: string): SolidColorPresetId {
   const normalized = color.toLowerCase();
   const match = SOLID_COLOR_PRESETS.find((preset) => preset.color.toLowerCase() === normalized);
   return match ? match.id : 'custom';
-}
-
-function wrapRotationY(value: number): number {
-  let wrapped = value;
-  while (wrapped > 180) {
-    wrapped -= 360;
-  }
-  while (wrapped < -180) {
-    wrapped += 360;
-  }
-  return Number(wrapped.toFixed(3));
-}
-
-function clampRotationX(value: number): number {
-  return Math.max(ROTATION_X_MIN, Math.min(ROTATION_X_MAX, value));
-}
-
-function clampCameraRadius(value: number): number {
-  return Math.max(CAMERA_RADIUS_MIN, Math.min(CAMERA_RADIUS_MAX, value));
-}
-
-function clampZoomPercent(value: number): number {
-  return Math.max((CAMERA_RADIUS_MIN / CAMERA_RADIUS_MAX) * 100, Math.min((CAMERA_RADIUS_MIN / CAMERA_RADIUS_MIN) * 100, value));
-}
-
-function radiusToZoomPercent(radius: number): number {
-  const safeRadius = clampCameraRadius(radius);
-  return clampZoomPercent((CAMERA_RADIUS_MIN / safeRadius) * 100);
-}
-
-function zoomPercentToRadius(percent: number): number {
-  const safePercent = clampZoomPercent(percent);
-  return clampCameraRadius((CAMERA_RADIUS_MIN * 100) / safePercent);
-}
-
-function formatRotationValue(value: number): string {
-  return Number(value.toFixed(3)).toString();
-}
-
-function formatZoomPercentValue(value: number): string {
-  return Math.round(value).toString();
 }
 
 function formatParseStage(stage: ParseProgressStage): string {
@@ -421,8 +243,8 @@ export function App(): JSX.Element {
 
   const diagnostics = useMemo(() => result?.diagnostics ?? [], [result]);
   const hasIndexedFaces = useMemo(() => Boolean(result?.mesh.indices.length), [result]);
-  const hasVertexColor = useMemo(() => meshSupportsVertexColor(result), [result]);
-  const hasNormals = useMemo(() => meshSupportsNormals(result), [result]);
+  const hasVertexColor = useMemo(() => parseResultHasVertexColor(result), [result]);
+  const hasNormals = useMemo(() => parseResultHasNormals(result), [result]);
   const errorCount = useMemo(() => diagnostics.filter((item) => item.severity === 'error').length, [diagnostics]);
   const warningCount = diagnostics.length - errorCount;
   const statusIsError = statusNote.toLowerCase().includes('failed') || errorCount > 0;
@@ -593,8 +415,8 @@ export function App(): JSX.Element {
 
   const applyParsedResult = useCallback(
     (parsed: ParseResult, source: string, action: ParseAction, parsedFormat: MeshSourceFormat): void => {
-      const parsedHasVertexColor = meshSupportsVertexColor(parsed);
-      const parsedHasNormals = meshSupportsNormals(parsed);
+      const parsedHasVertexColor = parseResultHasVertexColor(parsed);
+      const parsedHasNormals = parseResultHasNormals(parsed);
       const preferredColorMode = getPreferredColorMode(parsedHasVertexColor, parsedHasNormals);
 
       setSourceFormat(parsedFormat);
@@ -1609,147 +1431,6 @@ export function App(): JSX.Element {
     }
   }
 
-  type IconOption<TValue extends string> = {
-    value: TValue;
-    label: string;
-    icon: LucideIcon;
-    disabled?: boolean;
-  };
-
-  const projectionOptions: IconOption<ProjectionMode>[] = [
-    { value: 'perspective', label: 'Perspective', icon: Eye },
-    { value: 'orthographic', label: 'Orthographic', icon: Square }
-  ];
-  const shadingOptions: IconOption<ShadingMode>[] = [
-    { value: 'unlit', label: 'Unlit', icon: Sun },
-    { value: 'flat', label: 'Flat', icon: Square },
-    { value: 'smooth', label: 'Smooth', icon: Circle }
-  ];
-  const colorModeOptions: IconOption<ColorMode>[] = [
-    { value: 'per-vertex', label: 'Vertex', icon: Palette, disabled: !hasVertexColor },
-    { value: 'normals', label: 'Normal', icon: Scan, disabled: !hasNormals },
-    { value: 'solid', label: 'Solid', icon: Droplets }
-  ];
-  const cullingOptions: IconOption<CullingMode>[] = [
-    { value: 'none', label: 'None', icon: CircleOff },
-    { value: 'back', label: 'Back', icon: Shield },
-    { value: 'front', label: 'Front', icon: ShieldOff }
-  ];
-  const handednessOptions: IconOption<HandednessMode>[] = [
-    { value: 'right-handed', label: 'Right', icon: ArrowRight },
-    { value: 'left-handed', label: 'Left', icon: ArrowLeft }
-  ];
-  const windingOptions: IconOption<WindingMode>[] = [
-    { value: 'CCW', label: 'CCW', icon: RotateCcw },
-    { value: 'CW', label: 'CW', icon: RotateCw }
-  ];
-
-  const debugGroupValue = [
-    debugWireframe ? 'wireframe' : '',
-    debugWireframeOnly ? 'wireframe-only' : '',
-    debugShowVertexIndices ? 'vertex' : '',
-    debugShowFaceIndices ? 'face' : '',
-    debugHighlightOrphans ? 'orphans' : '',
-    debugHighlightDegenerates ? 'degenerates' : ''
-  ].filter((value) => value.length > 0);
-
-  function renderToggleItem<TValue extends string>(
-    groupLabel: string,
-    option: IconOption<TValue>,
-    selected: boolean
-  ): JSX.Element {
-    const Icon = option.icon;
-    const expandedStateClasses =
-      'data-[state=on]:bg-primary data-[state=on]:text-primary-foreground data-[state=on]:border-primary data-[state=off]:bg-background data-[state=off]:text-foreground';
-    const collapsedStateClasses =
-      selected
-        ? 'bg-blue-600 text-white ring-2 ring-blue-500 border-blue-500 relative z-10 hover:bg-blue-600 hover:text-white'
-        : 'bg-background text-foreground hover:bg-background hover:text-foreground';
-    const expandedClasses = 'rounded-none first:rounded-l-md last:rounded-r-md border-l-0 first:border-l w-full justify-center';
-    const collapsedClasses =
-      'h-8 w-8 p-0 rounded-none first:rounded-t-md last:rounded-b-md border-t-0 first:border-t border-l border-r justify-center';
-    const itemContent = (
-      <ToggleGroupItem
-        key={option.value}
-        value={option.value}
-        size="sm"
-        variant="outline"
-        aria-label={`${groupLabel} ${option.label}`}
-        disabled={option.disabled}
-        className={`${optionsPanelOpen ? `${expandedStateClasses} ${expandedClasses}` : `${collapsedStateClasses} ${collapsedClasses}`}`}
-      >
-        {optionsPanelOpen ? <span>{option.label}</span> : <Icon className="h-4 w-4" />}
-      </ToggleGroupItem>
-    );
-
-    if (optionsPanelOpen) {
-      return itemContent;
-    }
-
-    return (
-      <Tooltip key={option.value}>
-        <TooltipTrigger asChild>{itemContent}</TooltipTrigger>
-        <TooltipContent side="left">{`${groupLabel}: ${option.label}`}</TooltipContent>
-      </Tooltip>
-    );
-  }
-
-  function renderOptionSection<TValue extends string>(config: {
-    groupLabel: string;
-    groupIcon: LucideIcon;
-    value: TValue;
-    onValueChange: (value: TValue) => void;
-    options: IconOption<TValue>[];
-  }): JSX.Element {
-    const GroupIcon = config.groupIcon;
-
-    if (!optionsPanelOpen) {
-      return (
-        <div className="flex flex-col items-center">
-          <ToggleGroup
-            type="single"
-            value={config.value}
-            onValueChange={(value) => {
-              if (!value) {
-                return;
-              }
-              config.onValueChange(value as TValue);
-            }}
-            className="flex-col items-stretch gap-0"
-          >
-            {config.options.map((option) => renderToggleItem(config.groupLabel, option, config.value === option.value))}
-          </ToggleGroup>
-        </div>
-      );
-    }
-
-    return (
-      <div className="space-y-1">
-        <div className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
-          <GroupIcon className="h-3.5 w-3.5" />
-          <span>{config.groupLabel}</span>
-        </div>
-
-        <ToggleGroup
-          type="single"
-          value={config.value}
-          onValueChange={(value) => {
-            if (!value) {
-              return;
-            }
-            config.onValueChange(value as TValue);
-          }}
-          className="!grid w-full gap-0"
-          style={
-            { gridTemplateColumns: `repeat(${config.options.length}, minmax(0, 1fr))` } as React.CSSProperties
-          }
-        >
-          {config.options.map((option) => renderToggleItem(config.groupLabel, option, config.value === option.value))}
-        </ToggleGroup>
-      </div>
-    );
-  }
-
   return (
     <div className="flex h-screen min-h-0 flex-col overflow-hidden">
       <header className="flex h-10 items-center justify-between border-b border-border bg-card px-3">
@@ -1795,222 +1476,56 @@ export function App(): JSX.Element {
       >
         <SidebarOpenBridge onChange={setOptionsPanelOpen} />
         <div className="flex min-h-0 flex-1 overflow-hidden">
-        <aside
-          className="shrink-0 border-r border-border bg-card"
-          style={{ width: leftPanelWidth }}
-        >
-          <ScrollArea className="h-full">
-            <div className="space-y-2 p-2.5 text-xs">
-              <Card>
-                <CardHeader className="space-y-1 p-3 pb-1.5">
-                  <CardTitle className="text-sm">Source</CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-2 p-3 pt-0">
-                  <Input
-                    ref={fallbackFileInputRef}
-                    id="mesh-file"
-                    aria-label="Mesh File"
-                    type="file"
-                    accept=".vtx,.mesh,.obj,.gltf,.txt,text/plain,application/json,model/gltf+json"
-                    className="sr-only"
-                    disabled={isReadingFile || isParsing}
-                    onChange={(event) => {
-                      void handleFileInputChange(event);
-                    }}
-                  />
-                  <div className="flex flex-wrap items-center gap-1">
-                    <Button variant="outline" size="sm" onClick={handleOpenSourceFile} disabled={isReadingFile || isParsing}>
-                      Open
-                    </Button>
-                    {supportsFileHandleOpen ? (
-                      <Button variant="outline" size="sm" onClick={() => void handleReload()} disabled={!liveFileHandle || isReadingFile}>
-                        Reload
-                      </Button>
-                    ) : null}
-                    {canSaveToSameFile ? (
-                      <Button variant="outline" size="sm" onClick={() => void handleSaveToSameFile()} disabled={isReadingFile}>
-                        Save {sourceFileDirty ? <span className="text-blue-600">●</span> : null}
-                      </Button>
-                    ) : null}
-                    {supportsFileHandleSaveAs ? (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => void handleSaveAsNewFile()}
-                        disabled={isLargeSourceDeferred || isReadingFile}
-                      >
-                        Save As {sourceFileDirty ? <span className="text-blue-600">●</span> : null}
-                      </Button>
-                    ) : null}
-                  </div>
-                  <p className="truncate text-xs text-muted-foreground">Selected: {selectedFileName}</p>
-                  <a href="docs/vtx-format.html" target="_blank" rel="noreferrer" className="inline-block text-xs text-blue-700 underline">
-                    VTX format docs
-                  </a>
-                </CardContent>
-              </Card>
-
-              <Card>
-                <CardHeader className="space-y-1 p-3 pb-1.5">
-                  <CardTitle className="text-sm">Parse</CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-2 p-3 pt-0">
-                  <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-end gap-1">
-                    <div className="min-w-0 space-y-1">
-                      <Label htmlFor="parse-input-format" className="text-xs">
-                        Input
-                      </Label>
-                      <NativeSelect
-                        id="parse-input-format"
-                        value={inputFormatMode}
-                        disabled={isReadingFile || isParsing}
-                        onChange={(event) => setInputFormatMode(event.target.value as ParseInputFormat)}
-                        className="w-full"
-                      >
-                        {parseInputFormatOptions.map((option) => (
-                          <NativeSelectOption key={option.value} value={option.value}>
-                            {option.label}
-                          </NativeSelectOption>
-                        ))}
-                      </NativeSelect>
-                    </div>
-                    <Toggle
-                      size="sm"
-                      variant="outline"
-                      pressed={parseMode === 'auto'}
-                      aria-label="Toggle auto parse"
-                      onPressedChange={(pressed) => setParseMode(pressed ? 'auto' : 'manual')}
-                    >
-                      Auto
-                    </Toggle>
-                    <Button variant="outline" size="sm" onClick={handleParseEditor} disabled={parseMode === 'auto' || isParsing || isReadingFile}>
-                      Parse
-                    </Button>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-1">
-                    {isReadingFile ? (
-                      <Button variant="outline" size="sm" onClick={handleCancelFileLoad}>
-                        Cancel Load
-                      </Button>
-                    ) : null}
-                    {isParsing ? (
-                      <Button variant="outline" size="sm" onClick={handleCancelParse}>
-                        Cancel Parse
-                      </Button>
-                    ) : null}
-                  </div>
-                </CardContent>
-              </Card>
-
-              <Card>
-                <CardHeader className="space-y-1 p-3 pb-1.5">
-                  <CardTitle className="text-sm">Export</CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-2 p-3 pt-0">
-                  <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto_auto] items-end gap-1">
-                    <div className="relative">
-                      {exportDirty[exportFormat] ? (
-                        <span className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-blue-600">●</span>
-                      ) : null}
-                      <NativeSelect
-                        id="export-format"
-                        aria-label="Export Format"
-                        value={exportFormat}
-                        onChange={(event) => {
-                          const next = event.target.value as ExportFormat;
-                          setExportFormat(next);
-                          if (next !== 'gltf') {
-                            setExportIndexMode('indexed');
-                          }
-                        }}
-                        className={`w-full ${exportDirty[exportFormat] ? '[&_select]:pl-5' : ''}`}
-                      >
-                        {exportFormatOptions.map((option) => (
-                          <NativeSelectOption key={option.value} value={option.value}>
-                            {option.label}
-                          </NativeSelectOption>
-                        ))}
-                      </NativeSelect>
-                    </div>
-                    <NativeSelect
-                      id="export-topology"
-                      aria-label="Export Topology"
-                      value={exportIndexMode}
-                      disabled={exportFormat !== 'gltf'}
-                      onChange={(event) => setExportIndexMode(event.target.value as GltfIndexMode)}
-                      className="w-full"
-                    >
-                      {exportTopologyOptions.map((option) => (
-                        <NativeSelectOption key={option.value} value={option.value}>
-                          {option.label}
-                        </NativeSelectOption>
-                      ))}
-                    </NativeSelect>
-                    <Button variant="outline" size="sm" onClick={handleDownloadExport} disabled={!canExport}>
-                      Download
-                    </Button>
-                    <Button variant="outline" size="sm" onClick={handleCopyExport} disabled={!canExport}>
-                      Copy
-                    </Button>
-                  </div>
-                </CardContent>
-              </Card>
-
-              <Card>
-                <CardHeader className="space-y-1 p-3 pb-1.5">
-                  <CardTitle className="text-sm">Convert</CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-2 p-3 pt-0">
-                  <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-1">
-                    <NativeSelect
-                      id="convert-target"
-                      aria-label="Convert Editor To"
-                      value={convertTargetFormat}
-                      onChange={(event) => setConvertTargetFormat(event.target.value as ConvertTargetFormat)}
-                      className="w-full"
-                    >
-                      {convertTargetOptions.map((option) => (
-                        <NativeSelectOption key={option.value} value={option.value}>
-                          {option.label}
-                        </NativeSelectOption>
-                      ))}
-                    </NativeSelect>
-                    <Button variant="outline" size="sm" onClick={() => void handleConvertEditor()} disabled={isReadingFile || isParsing}>
-                      Convert
-                    </Button>
-                  </div>
-                </CardContent>
-              </Card>
-
-              <Card>
-                <CardHeader className="p-3 pb-1.5">
-                  <CardTitle className="text-sm">Editor</CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-2 p-3 pt-0">
-                  {isLargeSourceDeferred ? (
-                    <Alert>
-                      <AlertTitle>Large File Mode</AlertTitle>
-                      <AlertDescription className="mt-2 space-y-2 text-xs">
-                        <p>Editor text is deferred to keep UI responsive. Parsing/export uses the loaded source text.</p>
-                        <Button variant="outline" size="sm" onClick={handleLoadFullEditor}>
-                          Load Full Editor
-                        </Button>
-                      </AlertDescription>
-                    </Alert>
-                  ) : (
-                    <SourceCodeEditor
-                      ariaLabel="Editor"
-                      value={editorText}
-                      onChange={setEditorText}
-                      jumpToLineRequest={editorJumpRequest}
-                    />
-                  )}
-                </CardContent>
-              </Card>
-            </div>
-          </ScrollArea>
-        </aside>
+        <SourceWorkspacePanel
+          width={leftPanelWidth}
+          fallbackFileInputRef={fallbackFileInputRef}
+          isReadingFile={isReadingFile}
+          isParsing={isParsing}
+          onFileInputChange={handleFileInputChange}
+          onOpenSourceFile={handleOpenSourceFile}
+          supportsFileHandleOpen={supportsFileHandleOpen}
+          onReload={handleReload}
+          liveFileHandlePresent={Boolean(liveFileHandle)}
+          canSaveToSameFile={canSaveToSameFile}
+          onSaveToSameFile={handleSaveToSameFile}
+          sourceFileDirty={sourceFileDirty}
+          supportsFileHandleSaveAs={supportsFileHandleSaveAs}
+          onSaveAsNewFile={handleSaveAsNewFile}
+          isLargeSourceDeferred={isLargeSourceDeferred}
+          selectedFileName={selectedFileName}
+          inputFormatMode={inputFormatMode}
+          parseInputFormatOptions={parseInputFormatOptions}
+          onInputFormatModeChange={(value) => setInputFormatMode(value as ParseInputFormat)}
+          parseMode={parseMode}
+          onParseModeChange={setParseMode}
+          onParseEditor={handleParseEditor}
+          onCancelFileLoad={handleCancelFileLoad}
+          onCancelParse={handleCancelParse}
+          exportDirty={exportDirty}
+          exportFormat={exportFormat}
+          exportIndexMode={exportIndexMode}
+          exportFormatOptions={exportFormatOptions}
+          exportTopologyOptions={exportTopologyOptions}
+          onExportFormatChange={(value) => {
+            const next = value as ExportFormat;
+            setExportFormat(next);
+            if (next !== 'gltf') {
+              setExportIndexMode('indexed');
+            }
+          }}
+          onExportIndexModeChange={(value) => setExportIndexMode(value as GltfIndexMode)}
+          onDownloadExport={handleDownloadExport}
+          onCopyExport={handleCopyExport}
+          canExport={canExport}
+          convertTargetFormat={convertTargetFormat}
+          convertTargetOptions={convertTargetOptions}
+          onConvertTargetFormatChange={(value) => setConvertTargetFormat(value as ConvertTargetFormat)}
+          onConvertEditor={handleConvertEditor}
+          onLoadFullEditor={handleLoadFullEditor}
+          editorText={editorText}
+          onEditorTextChange={setEditorText}
+          editorJumpRequest={editorJumpRequest}
+        />
 
         <div
           role="separator"
@@ -2178,335 +1693,63 @@ export function App(): JSX.Element {
               {cameraRadiusError ? <p className="mt-1 max-w-[120px] text-xs text-red-600">{cameraRadiusError}</p> : null}
             </div>
 
-            {statusPanelOpen ? (
-              <Card className="absolute right-3 top-3 z-20 w-[380px] max-w-[90vw] border shadow-lg">
-                <CardHeader className="space-y-1 p-3 pb-2">
-                  <CardTitle className="text-sm">Status and Diagnostics</CardTitle>
-                  <CardDescription className="text-xs">Collapsed by default; open when needed.</CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-2 p-3 pt-0 text-xs">
-                  <Alert variant={statusIsError ? 'destructive' : 'default'}>
-                    <AlertTitle className="flex flex-wrap items-center justify-between gap-2">
-                      <span>Status</span>
-                      <Badge variant={statusIsError ? 'destructive' : 'secondary'}>{statusNote}</Badge>
-                    </AlertTitle>
-                    <AlertDescription className="mt-2 flex flex-wrap gap-2">
-                      <Badge
-                        variant="outline"
-                        className={errorCount > 0 ? 'border-red-500 bg-red-50 text-red-700' : 'text-muted-foreground'}
-                      >
-                        Errors: {errorCount}
-                      </Badge>
-                      <Badge
-                        variant="outline"
-                        className={warningCount > 0 ? 'border-yellow-500 bg-yellow-50 text-yellow-700' : 'text-muted-foreground'}
-                      >
-                        Warnings: {warningCount}
-                      </Badge>
-                      <Badge variant="outline">File: {selectedFileName}</Badge>
-                      <Badge variant="outline">Source: {FORMAT_LABEL[sourceFormat]}</Badge>
-                      <Badge
-                        variant="outline"
-                        className={unsavedTargets.length > 0 ? 'border-blue-500 bg-blue-50 text-blue-700' : 'text-muted-foreground'}
-                      >
-                        Unsaved: {unsavedSummary}
-                      </Badge>
-                      {isReadingFile ? <Badge variant="outline">Reading: {fileLoadProgress}%</Badge> : null}
-                      {isParsing ? (
-                        <Badge variant="outline">
-                          Parsing: {parseProgress}% ({formatParseStage(parseProgressStage)})
-                        </Badge>
-                      ) : null}
-                    </AlertDescription>
-                  </Alert>
-
-                  <Separator />
-
-                  <ScrollArea className="h-[280px] pr-3">
-                    {diagnostics.length === 0 ? (
-                      <Alert>
-                        <AlertDescription>No diagnostics.</AlertDescription>
-                      </Alert>
-                    ) : (
-                      <ul className="space-y-1">
-                        {diagnostics.map((diag, index) => (
-                          <li key={`${diag.code}-${diag.line}-${index}`} className="rounded border border-border p-2">
-                            <div className="mb-1 flex flex-wrap items-center gap-2">
-                              <Badge variant={diag.severity === 'error' ? 'destructive' : 'outline'}>{diag.severity}</Badge>
-                              <Badge variant="secondary">{diag.code}</Badge>
-                              <span>line {diag.line}</span>
-                            </div>
-                            <p>{diag.message}</p>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </ScrollArea>
-                </CardContent>
-              </Card>
-            ) : null}
+            <StatusDiagnosticsPanel
+              open={statusPanelOpen}
+              statusIsError={statusIsError}
+              statusNote={statusNote}
+              errorCount={errorCount}
+              warningCount={warningCount}
+              selectedFileName={selectedFileName}
+              sourceLabel={FORMAT_LABEL[sourceFormat]}
+              hasUnsavedTargets={unsavedTargets.length > 0}
+              unsavedSummary={unsavedSummary}
+              isReadingFile={isReadingFile}
+              fileLoadProgress={fileLoadProgress}
+              isParsing={isParsing}
+              parseProgress={parseProgress}
+              parseProgressStageLabel={formatParseStage(parseProgressStage)}
+              diagnostics={diagnostics}
+            />
           </div>
         </section>
 
-        <Sidebar
-          side="right"
-          variant="sidebar"
-          collapsible="icon"
-          className="top-10 h-[calc(100svh-2.5rem)] border-l border-sidebar-border"
-        >
-          <SidebarHeader className="border-b border-sidebar-border p-2">
-            <div className="flex items-center justify-between">
-              <h2 className="text-xs font-semibold group-data-[collapsible=icon]:hidden">Options</h2>
-              <span className="hidden h-7 w-7 items-center justify-center text-sidebar-foreground/70 group-data-[collapsible=icon]:inline-flex">
-                <SlidersHorizontal className="h-4 w-4" />
-                <span className="sr-only">Options</span>
-              </span>
-              <SidebarTrigger
-                className="h-7 w-7"
-                aria-label={optionsPanelOpen ? 'Collapse options sidebar' : 'Expand options sidebar'}
-              />
-            </div>
-          </SidebarHeader>
-
-          <SidebarContent>
-            <ScrollArea className="h-full">
-              <div className="space-y-3 p-3 text-xs group-data-[collapsible=icon]:px-2">
-                {renderOptionSection({
-                  groupLabel: 'Projection',
-                  groupIcon: Eye,
-                  value: projection,
-                  onValueChange: (value) => setProjection(value as ProjectionMode),
-                  options: projectionOptions
-                })}
-
-                {renderOptionSection({
-                  groupLabel: 'Shading',
-                  groupIcon: Sun,
-                  value: shading,
-                  onValueChange: (value) => setShading(value as ShadingMode),
-                  options: shadingOptions
-                })}
-
-                {renderOptionSection({
-                  groupLabel: 'Culling',
-                  groupIcon: Shield,
-                  value: culling,
-                  onValueChange: (value) => setCulling(value as CullingMode),
-                  options: cullingOptions
-                })}
-
-                {renderOptionSection({
-                  groupLabel: 'Handedness',
-                  groupIcon: ArrowLeftRight,
-                  value: handedness,
-                  onValueChange: (value) => setHandedness(value as HandednessMode),
-                  options: handednessOptions
-                })}
-
-                {renderOptionSection({
-                  groupLabel: 'Winding',
-                  groupIcon: RotateCcw,
-                  value: winding,
-                  onValueChange: (value) => setWinding(value as WindingMode),
-                  options: windingOptions
-                })}
-
-                {renderOptionSection({
-                  groupLabel: 'Color Mode',
-                  groupIcon: Palette,
-                  value: colorMode,
-                  onValueChange: (value) => setColorMode(value as ColorMode),
-                  options: colorModeOptions
-                })}
-
-                {colorMode === 'solid' ? (
-                  <div className={optionsPanelOpen ? 'space-y-1' : 'space-y-2'}>
-                    {optionsPanelOpen ? (
-                      <div className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
-                        <Pipette className="h-3.5 w-3.5" />
-                        <span>Solid Color</span>
-                      </div>
-                    ) : null}
-
-                    <div className={`flex items-center ${optionsPanelOpen ? 'justify-start flex-nowrap gap-0 overflow-x-auto' : 'flex-col justify-center gap-0'}`}>
-                      <ToggleGroup
-                        type="single"
-                        value={solidColorPreset === 'custom' ? '' : solidColorPreset}
-                        onValueChange={(value) => {
-                          if (!value) {
-                            return;
-                          }
-                          handleSolidColorPresetChange(value);
-                        }}
-                        className={optionsPanelOpen ? 'justify-start gap-0 flex-nowrap' : 'flex-col items-center gap-0'}
-                      >
-                        {SOLID_COLOR_PRESETS.map((preset) => {
-                          const swatch = (
-                            <ToggleGroupItem
-                              key={preset.id}
-                              value={preset.id}
-                              size="sm"
-                              variant="outline"
-                              aria-label={`Solid color ${preset.label}`}
-                              className={`${optionsPanelOpen ? 'h-9 w-9' : 'h-8 w-8'} p-0 rounded-none data-[state=on]:ring-2 data-[state=on]:ring-blue-500 data-[state=on]:border-blue-500 data-[state=on]:relative data-[state=on]:z-10 ${
-                                optionsPanelOpen
-                                  ? 'first:rounded-l-md border-l-0 first:border-l'
-                                  : 'first:rounded-t-md last:rounded-b-md border-t-0 first:border-t border-l border-r'
-                              }`}
-                              style={{ backgroundColor: preset.color }}
-                            />
-                          );
-                          if (optionsPanelOpen) {
-                            return swatch;
-                          }
-                          return (
-                            <Tooltip key={preset.id}>
-                              <TooltipTrigger asChild>{swatch}</TooltipTrigger>
-                              <TooltipContent side="left">{`Solid color: ${preset.label}`}</TooltipContent>
-                            </Tooltip>
-                          );
-                        })}
-                      </ToggleGroup>
-
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            aria-label="Open custom solid color picker"
-                            onClick={() => {
-                              solidColorInputRef.current?.click();
-                            }}
-                            className={`${optionsPanelOpen ? 'h-9 w-9' : 'h-8 w-8'} rounded-none bg-background p-0 hover:bg-background ${
-                              optionsPanelOpen
-                                ? 'rounded-r-md border-l-0'
-                                : 'rounded-b-md border-t-0 border-l border-r'
-                            } ${solidColorPreset === 'custom' ? 'ring-2 ring-blue-500 border-blue-500 relative z-10' : ''}`}
-                            style={{ color: solidColor }}
-                          >
-                            <Pipette className="h-4 w-4" />
-                          </Button>
-                        </TooltipTrigger>
-                        {!optionsPanelOpen ? <TooltipContent side="left">Solid color picker</TooltipContent> : null}
-                      </Tooltip>
-                      <Input
-                        ref={solidColorInputRef}
-                        id="solid-color"
-                        type="color"
-                        aria-label="Solid Color Picker"
-                        value={solidColor}
-                        onChange={(event) => handleSolidColorChange(event.target.value)}
-                        className="sr-only"
-                      />
-                    </div>
-                  </div>
-                ) : null}
-
-                <SidebarSeparator />
-
-                <div className={optionsPanelOpen ? 'space-y-1' : 'space-y-2'}>
-                  {optionsPanelOpen ? (
-                    <div className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
-                      <Bug className="h-3.5 w-3.5" />
-                      <span>Debug</span>
-                    </div>
-                  ) : null}
-
-                  <ToggleGroup
-                    type="multiple"
-                    value={debugGroupValue}
-                    onValueChange={(values) => {
-                      const next = new Set(values);
-                      const nextWireframe = next.has('wireframe');
-                      setDebugWireframe(nextWireframe);
-                      setDebugWireframeOnly(nextWireframe && next.has('wireframe-only'));
-                      setDebugShowVertexIndices(next.has('vertex'));
-                      setDebugShowFaceIndices(next.has('face') && hasIndexedFaces);
-                      setDebugHighlightOrphans(next.has('orphans'));
-                      setDebugHighlightDegenerates(next.has('degenerates'));
-                    }}
-                    className={optionsPanelOpen ? 'justify-start flex-wrap gap-0' : 'flex-col items-center gap-0'}
-                  >
-                    {[
-                      { value: 'wireframe', label: 'Wireframe', icon: Grid3x3, disabled: false },
-                      { value: 'wireframe-only', label: 'Wireframe Only', icon: Square, disabled: !debugWireframe },
-                      { value: 'vertex', label: 'Vertex Labels', icon: Circle, disabled: false },
-                      { value: 'face', label: 'Face Labels', icon: Triangle, disabled: !hasIndexedFaces },
-                      { value: 'orphans', label: 'Orphans', icon: Focus, disabled: false },
-                      { value: 'degenerates', label: 'Degenerates', icon: TriangleAlert, disabled: false }
-                    ].map((option) => {
-                      const Icon = option.icon;
-                      const item = (
-                        <ToggleGroupItem
-                          key={option.value}
-                          value={option.value}
-                          size="sm"
-                          variant="outline"
-                          aria-label={`Debug ${option.label}`}
-                          disabled={option.disabled}
-                          className={`rounded-none ${
-                            optionsPanelOpen
-                              ? 'first:rounded-l-md last:rounded-r-md border-l-0 first:border-l justify-start data-[state=on]:bg-primary data-[state=on]:text-primary-foreground data-[state=on]:border-primary data-[state=off]:bg-background data-[state=off]:text-foreground'
-                              : `first:rounded-t-md last:rounded-b-md border-t-0 first:border-t border-l border-r h-8 w-8 p-0 justify-center ${
-                                  debugGroupValue.includes(option.value)
-                                    ? 'bg-blue-600 text-white ring-2 ring-blue-500 border-blue-500 relative z-10 hover:bg-blue-600 hover:text-white'
-                                    : 'bg-background text-foreground hover:bg-background hover:text-foreground'
-                                }`
-                          }`}
-                        >
-                          {optionsPanelOpen ? <span>{option.label}</span> : <Icon className="h-4 w-4" />}
-                        </ToggleGroupItem>
-                      );
-
-                      if (optionsPanelOpen) {
-                        return item;
-                      }
-                      return (
-                        <Tooltip key={option.value}>
-                          <TooltipTrigger asChild>{item}</TooltipTrigger>
-                          <TooltipContent side="left">{`Debug: ${option.label}`}</TooltipContent>
-                        </Tooltip>
-                      );
-                    })}
-                  </ToggleGroup>
-
-                  {optionsPanelOpen ? (
-                    <div className="pt-1">
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        className="w-full justify-center"
-                        onClick={clearDebugSettings}
-                        disabled={debugGroupValue.length === 0}
-                      >
-                        Clear Debug
-                      </Button>
-                    </div>
-                  ) : (
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          aria-label="Clear Debug"
-                          className="h-8 w-8 p-0"
-                          onClick={clearDebugSettings}
-                          disabled={debugGroupValue.length === 0}
-                        >
-                          <CircleOff className="h-4 w-4" />
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipContent side="left">Clear Debug</TooltipContent>
-                    </Tooltip>
-                  )}
-                </div>
-              </div>
-            </ScrollArea>
-          </SidebarContent>
-        </Sidebar>
+        <OptionsSidebar
+          optionsPanelOpen={optionsPanelOpen}
+          projection={projection}
+          onProjectionChange={setProjection}
+          shading={shading}
+          onShadingChange={setShading}
+          culling={culling}
+          onCullingChange={setCulling}
+          handedness={handedness}
+          onHandednessChange={setHandedness}
+          winding={winding}
+          onWindingChange={setWinding}
+          colorMode={colorMode}
+          onColorModeChange={setColorMode}
+          hasVertexColor={hasVertexColor}
+          hasNormals={hasNormals}
+          solidColorPresets={SOLID_COLOR_PRESETS}
+          solidColorPreset={solidColorPreset}
+          solidColor={solidColor}
+          solidColorInputRef={solidColorInputRef}
+          onSolidColorPresetChange={handleSolidColorPresetChange}
+          onSolidColorChange={handleSolidColorChange}
+          debugWireframe={debugWireframe}
+          debugWireframeOnly={debugWireframeOnly}
+          debugShowVertexIndices={debugShowVertexIndices}
+          debugShowFaceIndices={debugShowFaceIndices}
+          debugHighlightOrphans={debugHighlightOrphans}
+          debugHighlightDegenerates={debugHighlightDegenerates}
+          hasIndexedFaces={hasIndexedFaces}
+          onDebugWireframeChange={setDebugWireframe}
+          onDebugWireframeOnlyChange={setDebugWireframeOnly}
+          onDebugShowVertexIndicesChange={setDebugShowVertexIndices}
+          onDebugShowFaceIndicesChange={setDebugShowFaceIndices}
+          onDebugHighlightOrphansChange={setDebugHighlightOrphans}
+          onDebugHighlightDegeneratesChange={setDebugHighlightDegenerates}
+          onClearDebug={clearDebugSettings}
+        />
       </div>
       </SidebarProvider>
     </div>
