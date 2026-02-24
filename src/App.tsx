@@ -110,6 +110,7 @@ const FORMAT_LABEL: Record<MeshSourceFormat, string> = {
 const LARGE_EDITOR_TEXT_THRESHOLD = 1_000_000;
 const LEFT_PANEL_DEFAULT_WIDTH = 340;
 const LEFT_PANEL_RESIZE_CLICK_DRAG_THRESHOLD_PX = 4;
+const REMEMBER_UI_STORAGE_KEY = 'vertex:remember-ui';
 const LEFT_PANEL_WIDTH_STORAGE_KEY = 'vertex:left-panel-width';
 const DEBUG_SETTINGS_STORAGE_KEY = 'vertex:debug-settings';
 const ROTATION_X_MIN = -90;
@@ -187,6 +188,44 @@ function writeStoredDebugSettings(settings: PersistedDebugSettings): void {
   }
   try {
     window.localStorage.setItem(DEBUG_SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+  } catch {
+    // ignore storage failures
+  }
+}
+
+function readStoredRememberUiPreference(): boolean {
+  if (!canUseUiPersistence()) {
+    return false;
+  }
+  try {
+    const raw = window.localStorage.getItem(REMEMBER_UI_STORAGE_KEY);
+    if (raw === null) {
+      return true;
+    }
+    return raw !== '0';
+  } catch {
+    return true;
+  }
+}
+
+function writeStoredRememberUiPreference(enabled: boolean): void {
+  if (!canUseUiPersistence()) {
+    return;
+  }
+  try {
+    window.localStorage.setItem(REMEMBER_UI_STORAGE_KEY, enabled ? '1' : '0');
+  } catch {
+    // ignore storage failures
+  }
+}
+
+function clearStoredUiPreferences(): void {
+  if (!canUseUiPersistence()) {
+    return;
+  }
+  try {
+    window.localStorage.removeItem(LEFT_PANEL_WIDTH_STORAGE_KEY);
+    window.localStorage.removeItem(DEBUG_SETTINGS_STORAGE_KEY);
   } catch {
     // ignore storage failures
   }
@@ -345,6 +384,7 @@ export function App(): JSX.Element {
   const [optionsPanelOpen, setOptionsPanelOpen] = useState<boolean>(false);
   const [statusPanelOpen, setStatusPanelOpen] = useState<boolean>(false);
   const [editorJumpRequest, setEditorJumpRequest] = useState<{ line: number; token: number } | null>(null);
+  const [rememberUiPreferences, setRememberUiPreferences] = useState<boolean>(() => readStoredRememberUiPreference());
   const [uiPrefsHydrated, setUiPrefsHydrated] = useState<boolean>(false);
   const [leftPanelWidth, setLeftPanelWidth] = useState<number>(() => {
     if (typeof window === 'undefined') {
@@ -492,33 +532,42 @@ export function App(): JSX.Element {
   }, [clampLeftPanelWidth]);
 
   useLayoutEffect(() => {
-    const storedWidth = readStoredLeftPanelWidth();
-    if (storedWidth !== null) {
-      setLeftPanelWidth(clampLeftPanelWidth(storedWidth));
-    }
+    if (rememberUiPreferences) {
+      const storedWidth = readStoredLeftPanelWidth();
+      if (storedWidth !== null) {
+        setLeftPanelWidth(clampLeftPanelWidth(storedWidth));
+      }
 
-    const storedDebug = readStoredDebugSettings();
-    if (storedDebug) {
-      setDebugWireframe(Boolean(storedDebug.wireframe));
-      setDebugWireframeOnly(Boolean(storedDebug.wireframe) && Boolean(storedDebug.wireframeOnly));
-      setDebugShowVertexIndices(Boolean(storedDebug.vertexLabels));
-      setDebugShowFaceIndices(Boolean(storedDebug.faceLabels));
-      setDebugHighlightOrphans(Boolean(storedDebug.orphans));
-      setDebugHighlightDegenerates(Boolean(storedDebug.degenerates));
+      const storedDebug = readStoredDebugSettings();
+      if (storedDebug) {
+        setDebugWireframe(Boolean(storedDebug.wireframe));
+        setDebugWireframeOnly(Boolean(storedDebug.wireframe) && Boolean(storedDebug.wireframeOnly));
+        setDebugShowVertexIndices(Boolean(storedDebug.vertexLabels));
+        setDebugShowFaceIndices(Boolean(storedDebug.faceLabels));
+        setDebugHighlightOrphans(Boolean(storedDebug.orphans));
+        setDebugHighlightDegenerates(Boolean(storedDebug.degenerates));
+      }
     }
 
     setUiPrefsHydrated(true);
-  }, [clampLeftPanelWidth]);
+  }, [clampLeftPanelWidth, rememberUiPreferences]);
 
   useEffect(() => {
-    if (!uiPrefsHydrated) {
+    writeStoredRememberUiPreference(rememberUiPreferences);
+    if (!rememberUiPreferences) {
+      clearStoredUiPreferences();
+    }
+  }, [rememberUiPreferences]);
+
+  useEffect(() => {
+    if (!uiPrefsHydrated || !rememberUiPreferences) {
       return;
     }
     writeStoredLeftPanelWidth(leftPanelWidth);
-  }, [leftPanelWidth, uiPrefsHydrated]);
+  }, [leftPanelWidth, rememberUiPreferences, uiPrefsHydrated]);
 
   useEffect(() => {
-    if (!uiPrefsHydrated) {
+    if (!uiPrefsHydrated || !rememberUiPreferences) {
       return;
     }
     writeStoredDebugSettings({
@@ -537,6 +586,7 @@ export function App(): JSX.Element {
     debugWireframe,
     debugWireframeOnly
     ,
+    rememberUiPreferences,
     uiPrefsHydrated
   ]);
 
@@ -1707,6 +1757,15 @@ export function App(): JSX.Element {
           <Badge variant="outline">Source: {FORMAT_LABEL[sourceFormat]}</Badge>
         </div>
         <div className="flex items-center gap-2">
+          <Toggle
+            size="sm"
+            variant="outline"
+            pressed={rememberUiPreferences}
+            aria-label="Toggle remember UI"
+            onPressedChange={(pressed) => setRememberUiPreferences(pressed)}
+          >
+            Remember UI
+          </Toggle>
           <Button size="sm" variant="outline" onClick={() => setStatusPanelOpen((value) => !value)}>
             Status
           </Button>
