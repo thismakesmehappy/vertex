@@ -6,6 +6,11 @@
   "engines": {
     "node": "^22.13.0 || >=24"
   },
+  "overrides": {
+    "stats-gl": {
+      "three": "$three"
+    }
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
