@@ -1,6 +1,6 @@
-import { DIAGNOSTIC_CODES } from '../diagnostics/codes';
 import type { AttributeDefinition, Diagnostic, MeshData, ParseResult, PrimitiveMode } from '../mesh/types';
-import { validateMesh } from '../validator/validateMesh';
+import { addImporterDiagnostic as addDiagnostic } from './shared/diagnostics';
+import { buildImportedErrorResult, createEmptyImportedMesh, finalizeImportedResult } from './shared/result';
 
 type GltfAccessor = {
   bufferView: number;
@@ -55,21 +55,6 @@ const TYPE_COMPONENTS: Record<GltfAccessor['type'], number> = {
   VEC3: 3,
   VEC4: 4
 };
-
-function addDiagnostic(
-  diagnostics: Diagnostic[],
-  line: number,
-  severity: 'error' | 'warning',
-  message: string,
-  code: keyof typeof DIAGNOSTIC_CODES = 'HDR_INVALID_VALUE'
-): void {
-  diagnostics.push({
-    code: DIAGNOSTIC_CODES[code],
-    severity,
-    line,
-    message
-  });
-}
 
 function decodeDataUri(uri: string): Uint8Array | null {
   const match = /^data:.*?;base64,(.*)$/i.exec(uri);
@@ -218,17 +203,7 @@ function primitiveModeFromGltf(mode: number | undefined): PrimitiveMode {
 }
 
 function emptyMesh(source: string): MeshData {
-  return {
-    attributes: [{ name: 'vertex3', components: 3, kind: 'float', known: true }],
-    vertexRows: [],
-    vertexRowLines: [],
-    indices: [],
-    indexRowLines: [],
-    primitive: 'points',
-    primitiveLine: 1,
-    indexBase: 0,
-    source
-  };
+  return createEmptyImportedMesh(source, 0);
 }
 
 function isSupportedPrimitiveMode(mode: number | undefined): boolean {
@@ -265,17 +240,10 @@ export function parseGltf(source: string): ParseResult {
   try {
     doc = JSON.parse(source) as GltfDocument;
   } catch {
-    return {
-      mesh: emptyMesh(source),
-      diagnostics: [
-        {
-          code: DIAGNOSTIC_CODES.PARSE_INVALID_NUMBER,
-          severity: 'error',
-          line: 1,
-          message: 'Invalid glTF JSON.'
-        }
-      ]
-    };
+    const mesh = emptyMesh(source);
+    const parseDiagnostics: Diagnostic[] = [];
+    addDiagnostic(parseDiagnostics, 1, 'error', 'Invalid glTF JSON.', 'PARSE_INVALID_NUMBER');
+    return buildImportedErrorResult(mesh, parseDiagnostics);
   }
 
   if (doc.asset?.version !== '2.0') {
@@ -331,11 +299,7 @@ export function parseGltf(source: string): ParseResult {
       `Unsupported glTF primitive mode (${primitiveModeLabel(primitive.mode)}) in mesh-only import mode. Convert to TRIANGLES first.`,
       'HDR_INVALID_VALUE'
     );
-    diagnostics.sort((a, b) => a.line - b.line || a.code.localeCompare(b.code));
-    return {
-      mesh: emptyMesh(source),
-      diagnostics
-    };
+    return buildImportedErrorResult(emptyMesh(source), diagnostics);
   }
 
   const positionValues =
@@ -416,17 +380,5 @@ export function parseGltf(source: string): ParseResult {
     source
   };
 
-  validateMesh(
-    meshData,
-    diagnostics,
-    { value: null, line: null },
-    { value: null, line: null }
-  );
-
-  diagnostics.sort((a, b) => a.line - b.line || a.code.localeCompare(b.code));
-
-  return {
-    mesh: meshData,
-    diagnostics
-  };
+  return finalizeImportedResult(meshData, diagnostics);
 }

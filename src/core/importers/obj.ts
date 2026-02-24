@@ -1,6 +1,7 @@
-import { DIAGNOSTIC_CODES } from '../diagnostics/codes';
 import type { AttributeDefinition, Diagnostic, MeshData, ParseResult } from '../mesh/types';
-import { validateMesh } from '../validator/validateMesh';
+import { addImporterDiagnostic as addDiagnostic } from './shared/diagnostics';
+import { finalizeImportedResult } from './shared/result';
+import { forEachTriangleFan } from './shared/topology';
 
 type ObjFaceVertex = {
   v: number;
@@ -12,21 +13,6 @@ type ObjFace = {
   vertices: ObjFaceVertex[];
   line: number;
 };
-
-function addDiagnostic(
-  diagnostics: Diagnostic[],
-  line: number,
-  severity: 'error' | 'warning',
-  message: string,
-  code: keyof typeof DIAGNOSTIC_CODES = 'HDR_INVALID_VALUE'
-): void {
-  diagnostics.push({
-    code: DIAGNOSTIC_CODES[code],
-    severity,
-    line,
-    message
-  });
-}
 
 function parseNumberToken(value: string, line: number, diagnostics: Diagnostic[]): number | null {
   const normalized = value.replace(',', '.');
@@ -235,15 +221,15 @@ export function parseObj(source: string): ParseResult {
     }
 
     for (const face of faces) {
-      for (let i = 1; i + 1 < face.vertices.length; i += 1) {
-        const a = getRowIndex(face.vertices[0]);
-        const b = getRowIndex(face.vertices[i]);
-        const c = getRowIndex(face.vertices[i + 1]);
+      forEachTriangleFan(face.vertices, (vertexA, vertexB, vertexC) => {
+        const a = getRowIndex(vertexA);
+        const b = getRowIndex(vertexB);
+        const c = getRowIndex(vertexC);
         if (a > 0 && b > 0 && c > 0) {
           indices.push([a, b, c]);
           indexRowLines.push(face.line);
         }
-      }
+      });
     }
   } else {
     for (let i = 0; i < positions.length; i += 1) {
@@ -268,18 +254,5 @@ export function parseObj(source: string): ParseResult {
     source
   };
 
-  validateMesh(
-    mesh,
-    diagnostics,
-    { value: null, line: null },
-    { value: null, line: null }
-  );
-
-  diagnostics.sort((a, b) => a.line - b.line || a.code.localeCompare(b.code));
-
-  return {
-    mesh,
-    diagnostics
-  };
+  return finalizeImportedResult(mesh, diagnostics);
 }
-
