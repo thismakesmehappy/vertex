@@ -18,6 +18,7 @@ import { Label } from './components/ui/label';
 import { NativeSelect, NativeSelectOption } from './components/ui/native-select';
 import { ScrollArea } from './components/ui/scroll-area';
 import { Separator } from './components/ui/separator';
+import { Switch } from './components/ui/switch';
 import {
   Sidebar,
   SidebarContent,
@@ -1757,15 +1758,18 @@ export function App(): JSX.Element {
           <Badge variant="outline">Source: {FORMAT_LABEL[sourceFormat]}</Badge>
         </div>
         <div className="flex items-center gap-2">
-          <Toggle
-            size="sm"
-            variant="outline"
-            pressed={rememberUiPreferences}
-            aria-label="Toggle remember UI"
-            onPressedChange={(pressed) => setRememberUiPreferences(pressed)}
-          >
-            Remember UI
-          </Toggle>
+          <div className="flex items-center gap-2 rounded-md border border-input px-2 py-1.5">
+            <Switch
+              id="remember-ui"
+              size="sm"
+              checked={rememberUiPreferences}
+              aria-label="Remember UI"
+              onCheckedChange={setRememberUiPreferences}
+            />
+            <Label htmlFor="remember-ui" className="text-xs font-medium">
+              Remember UI
+            </Label>
+          </div>
           <Button size="sm" variant="outline" onClick={() => setStatusPanelOpen((value) => !value)}>
             Status
           </Button>
