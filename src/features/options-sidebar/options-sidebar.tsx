@@ -57,6 +57,34 @@ type SolidColorPreset = {
   color: string;
 };
 
+type SolidColorControlsProps = {
+  optionsPanelOpen: boolean;
+  solidColorPresets: readonly SolidColorPreset[];
+  solidColorPreset: string;
+  solidColor: string;
+  solidColorInputRef: { current: HTMLInputElement | null };
+  onSolidColorPresetChange: (id: string) => void;
+  onSolidColorChange: (value: string) => void;
+};
+
+type DebugControlsProps = {
+  optionsPanelOpen: boolean;
+  debugWireframe: boolean;
+  debugWireframeOnly: boolean;
+  debugShowVertexIndices: boolean;
+  debugShowFaceIndices: boolean;
+  debugHighlightOrphans: boolean;
+  debugHighlightDegenerates: boolean;
+  hasIndexedFaces: boolean;
+  onDebugWireframeChange: (value: boolean) => void;
+  onDebugWireframeOnlyChange: (value: boolean) => void;
+  onDebugShowVertexIndicesChange: (value: boolean) => void;
+  onDebugShowFaceIndicesChange: (value: boolean) => void;
+  onDebugHighlightOrphansChange: (value: boolean) => void;
+  onDebugHighlightDegeneratesChange: (value: boolean) => void;
+  onClearDebug: () => void;
+};
+
 type OptionsSidebarProps = {
   optionsPanelOpen: boolean;
   projection: ProjectionMode;
@@ -94,6 +122,228 @@ type OptionsSidebarProps = {
   onDebugHighlightDegeneratesChange: (value: boolean) => void;
   onClearDebug: () => void;
 };
+
+function SolidColorControls({
+  optionsPanelOpen,
+  solidColorPresets,
+  solidColorPreset,
+  solidColor,
+  solidColorInputRef,
+  onSolidColorPresetChange,
+  onSolidColorChange
+}: SolidColorControlsProps): JSX.Element {
+  return (
+    <div className={optionsPanelOpen ? 'space-y-1' : 'space-y-2'}>
+      {optionsPanelOpen ? (
+        <div className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
+          <Pipette className="h-3.5 w-3.5" />
+          <span>Solid Color</span>
+        </div>
+      ) : null}
+
+      <div className={`flex items-center ${optionsPanelOpen ? 'justify-start flex-nowrap gap-0 overflow-x-auto' : 'flex-col justify-center gap-0'}`}>
+        <ToggleGroup
+          type="single"
+          value={solidColorPreset === 'custom' ? '' : solidColorPreset}
+          onValueChange={(value) => {
+            if (!value) {
+              return;
+            }
+            onSolidColorPresetChange(value);
+          }}
+          className={optionsPanelOpen ? 'justify-start gap-0 flex-nowrap' : 'flex-col items-center gap-0'}
+        >
+          {solidColorPresets.map((preset) => {
+            const swatch = (
+              <ToggleGroupItem
+                key={preset.id}
+                value={preset.id}
+                size="sm"
+                variant="outline"
+                aria-label={`Solid color ${preset.label}`}
+                className={`${optionsPanelOpen ? 'h-9 w-9' : 'h-8 w-8'} p-0 rounded-none data-[state=on]:ring-2 data-[state=on]:ring-blue-500 data-[state=on]:border-blue-500 data-[state=on]:relative data-[state=on]:z-10 ${
+                  optionsPanelOpen
+                    ? 'first:rounded-l-md border-l-0 first:border-l'
+                    : 'first:rounded-t-md last:rounded-b-md border-t-0 first:border-t border-l border-r'
+                }`}
+                style={{ backgroundColor: preset.color }}
+              />
+            );
+            if (optionsPanelOpen) {
+              return swatch;
+            }
+            return (
+              <Tooltip key={preset.id}>
+                <TooltipTrigger asChild>{swatch}</TooltipTrigger>
+                <TooltipContent side="left">{`Solid color: ${preset.label}`}</TooltipContent>
+              </Tooltip>
+            );
+          })}
+        </ToggleGroup>
+
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              aria-label="Open custom solid color picker"
+              onClick={() => {
+                solidColorInputRef.current?.click();
+              }}
+              className={`${optionsPanelOpen ? 'h-9 w-9' : 'h-8 w-8'} rounded-none bg-background p-0 hover:bg-background ${
+                optionsPanelOpen
+                  ? 'rounded-r-md border-l-0'
+                  : 'rounded-b-md border-t-0 border-l border-r'
+              } ${solidColorPreset === 'custom' ? 'ring-2 ring-blue-500 border-blue-500 relative z-10' : ''}`}
+              style={{ color: solidColor }}
+            >
+              <Pipette className="h-4 w-4" />
+            </Button>
+          </TooltipTrigger>
+          {!optionsPanelOpen ? <TooltipContent side="left">Solid color picker</TooltipContent> : null}
+        </Tooltip>
+        <Input
+          ref={solidColorInputRef}
+          id="solid-color"
+          type="color"
+          aria-label="Solid Color Picker"
+          value={solidColor}
+          onChange={(event) => onSolidColorChange(event.target.value)}
+          className="sr-only"
+        />
+      </div>
+    </div>
+  );
+}
+
+function DebugControls({
+  optionsPanelOpen,
+  debugWireframe,
+  debugWireframeOnly,
+  debugShowVertexIndices,
+  debugShowFaceIndices,
+  debugHighlightOrphans,
+  debugHighlightDegenerates,
+  hasIndexedFaces,
+  onDebugWireframeChange,
+  onDebugWireframeOnlyChange,
+  onDebugShowVertexIndicesChange,
+  onDebugShowFaceIndicesChange,
+  onDebugHighlightOrphansChange,
+  onDebugHighlightDegeneratesChange,
+  onClearDebug
+}: DebugControlsProps): JSX.Element {
+  const debugGroupValue = [
+    debugWireframe ? 'wireframe' : '',
+    debugWireframeOnly ? 'wireframe-only' : '',
+    debugShowVertexIndices ? 'vertex' : '',
+    debugShowFaceIndices ? 'face' : '',
+    debugHighlightOrphans ? 'orphans' : '',
+    debugHighlightDegenerates ? 'degenerates' : ''
+  ].filter((value) => value.length > 0);
+
+  return (
+    <div className={optionsPanelOpen ? 'space-y-1' : 'space-y-2'}>
+      {optionsPanelOpen ? (
+        <div className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
+          <Bug className="h-3.5 w-3.5" />
+          <span>Debug</span>
+        </div>
+      ) : null}
+
+      <ToggleGroup
+        type="multiple"
+        value={debugGroupValue}
+        onValueChange={(values) => {
+          const next = new Set(values);
+          const nextWireframe = next.has('wireframe');
+          onDebugWireframeChange(nextWireframe);
+          onDebugWireframeOnlyChange(nextWireframe && next.has('wireframe-only'));
+          onDebugShowVertexIndicesChange(next.has('vertex'));
+          onDebugShowFaceIndicesChange(next.has('face') && hasIndexedFaces);
+          onDebugHighlightOrphansChange(next.has('orphans'));
+          onDebugHighlightDegeneratesChange(next.has('degenerates'));
+        }}
+        className={optionsPanelOpen ? 'justify-start flex-wrap gap-0' : 'flex-col items-center gap-0'}
+      >
+        {[
+          { value: 'wireframe', label: 'Wireframe', icon: Grid3x3, disabled: false },
+          { value: 'wireframe-only', label: 'Wireframe Only', icon: Square, disabled: !debugWireframe },
+          { value: 'vertex', label: 'Vertex Labels', icon: Circle, disabled: false },
+          { value: 'face', label: 'Face Labels', icon: Triangle, disabled: !hasIndexedFaces },
+          { value: 'orphans', label: 'Orphans', icon: Focus, disabled: false },
+          { value: 'degenerates', label: 'Degenerates', icon: TriangleAlert, disabled: false }
+        ].map((option) => {
+          const Icon = option.icon;
+          const item = (
+            <ToggleGroupItem
+              key={option.value}
+              value={option.value}
+              size="sm"
+              variant="outline"
+              aria-label={`Debug ${option.label}`}
+              disabled={option.disabled}
+              className={`rounded-none ${
+                optionsPanelOpen
+                  ? 'first:rounded-l-md last:rounded-r-md border-l-0 first:border-l justify-start data-[state=on]:bg-primary data-[state=on]:text-primary-foreground data-[state=on]:border-primary data-[state=off]:bg-background data-[state=off]:text-foreground'
+                  : `first:rounded-t-md last:rounded-b-md border-t-0 first:border-t border-l border-r h-8 w-8 p-0 justify-center ${
+                      debugGroupValue.includes(option.value)
+                        ? 'bg-blue-600 text-white ring-2 ring-blue-500 border-blue-500 relative z-10 hover:bg-blue-600 hover:text-white'
+                        : 'bg-background text-foreground hover:bg-background hover:text-foreground'
+                    }`
+              }`}
+            >
+              {optionsPanelOpen ? <span>{option.label}</span> : <Icon className="h-4 w-4" />}
+            </ToggleGroupItem>
+          );
+
+          if (optionsPanelOpen) {
+            return item;
+          }
+          return (
+            <Tooltip key={option.value}>
+              <TooltipTrigger asChild>{item}</TooltipTrigger>
+              <TooltipContent side="left">{`Debug: ${option.label}`}</TooltipContent>
+            </Tooltip>
+          );
+        })}
+      </ToggleGroup>
+
+      {optionsPanelOpen ? (
+        <div className="pt-1">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="w-full justify-center"
+            onClick={onClearDebug}
+            disabled={debugGroupValue.length === 0}
+          >
+            Clear Debug
+          </Button>
+        </div>
+      ) : (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              aria-label="Clear Debug"
+              className="h-8 w-8 p-0"
+              onClick={onClearDebug}
+              disabled={debugGroupValue.length === 0}
+            >
+              <CircleOff className="h-4 w-4" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="left">Clear Debug</TooltipContent>
+        </Tooltip>
+      )}
+    </div>
+  );
+}
 
 export function OptionsSidebar({
   optionsPanelOpen,
@@ -177,15 +427,6 @@ export function OptionsSidebar({
     ],
     [hasNormals, hasVertexColor]
   );
-
-  const debugGroupValue = [
-    debugWireframe ? 'wireframe' : '',
-    debugWireframeOnly ? 'wireframe-only' : '',
-    debugShowVertexIndices ? 'vertex' : '',
-    debugShowFaceIndices ? 'face' : '',
-    debugHighlightOrphans ? 'orphans' : '',
-    debugHighlightDegenerates ? 'degenerates' : ''
-  ].filter((value) => value.length > 0);
 
   function renderToggleItem<TValue extends string>(
     groupLabel: string,
@@ -355,189 +596,36 @@ export function OptionsSidebar({
             })}
 
             {colorMode === 'solid' ? (
-              <div className={optionsPanelOpen ? 'space-y-1' : 'space-y-2'}>
-                {optionsPanelOpen ? (
-                  <div className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
-                    <Pipette className="h-3.5 w-3.5" />
-                    <span>Solid Color</span>
-                  </div>
-                ) : null}
-
-                <div className={`flex items-center ${optionsPanelOpen ? 'justify-start flex-nowrap gap-0 overflow-x-auto' : 'flex-col justify-center gap-0'}`}>
-                  <ToggleGroup
-                    type="single"
-                    value={solidColorPreset === 'custom' ? '' : solidColorPreset}
-                    onValueChange={(value) => {
-                      if (!value) {
-                        return;
-                      }
-                      onSolidColorPresetChange(value);
-                    }}
-                    className={optionsPanelOpen ? 'justify-start gap-0 flex-nowrap' : 'flex-col items-center gap-0'}
-                  >
-                    {solidColorPresets.map((preset) => {
-                      const swatch = (
-                        <ToggleGroupItem
-                          key={preset.id}
-                          value={preset.id}
-                          size="sm"
-                          variant="outline"
-                          aria-label={`Solid color ${preset.label}`}
-                          className={`${optionsPanelOpen ? 'h-9 w-9' : 'h-8 w-8'} p-0 rounded-none data-[state=on]:ring-2 data-[state=on]:ring-blue-500 data-[state=on]:border-blue-500 data-[state=on]:relative data-[state=on]:z-10 ${
-                            optionsPanelOpen
-                              ? 'first:rounded-l-md border-l-0 first:border-l'
-                              : 'first:rounded-t-md last:rounded-b-md border-t-0 first:border-t border-l border-r'
-                          }`}
-                          style={{ backgroundColor: preset.color }}
-                        />
-                      );
-                      if (optionsPanelOpen) {
-                        return swatch;
-                      }
-                      return (
-                        <Tooltip key={preset.id}>
-                          <TooltipTrigger asChild>{swatch}</TooltipTrigger>
-                          <TooltipContent side="left">{`Solid color: ${preset.label}`}</TooltipContent>
-                        </Tooltip>
-                      );
-                    })}
-                  </ToggleGroup>
-
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        aria-label="Open custom solid color picker"
-                        onClick={() => {
-                          solidColorInputRef.current?.click();
-                        }}
-                        className={`${optionsPanelOpen ? 'h-9 w-9' : 'h-8 w-8'} rounded-none bg-background p-0 hover:bg-background ${
-                          optionsPanelOpen
-                            ? 'rounded-r-md border-l-0'
-                            : 'rounded-b-md border-t-0 border-l border-r'
-                        } ${solidColorPreset === 'custom' ? 'ring-2 ring-blue-500 border-blue-500 relative z-10' : ''}`}
-                        style={{ color: solidColor }}
-                      >
-                        <Pipette className="h-4 w-4" />
-                      </Button>
-                    </TooltipTrigger>
-                    {!optionsPanelOpen ? <TooltipContent side="left">Solid color picker</TooltipContent> : null}
-                  </Tooltip>
-                  <Input
-                    ref={solidColorInputRef}
-                    id="solid-color"
-                    type="color"
-                    aria-label="Solid Color Picker"
-                    value={solidColor}
-                    onChange={(event) => onSolidColorChange(event.target.value)}
-                    className="sr-only"
-                  />
-                </div>
-              </div>
+              <SolidColorControls
+                optionsPanelOpen={optionsPanelOpen}
+                solidColorPresets={solidColorPresets}
+                solidColorPreset={solidColorPreset}
+                solidColor={solidColor}
+                solidColorInputRef={solidColorInputRef}
+                onSolidColorPresetChange={onSolidColorPresetChange}
+                onSolidColorChange={onSolidColorChange}
+              />
             ) : null}
 
             <SidebarSeparator />
 
-            <div className={optionsPanelOpen ? 'space-y-1' : 'space-y-2'}>
-              {optionsPanelOpen ? (
-                <div className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
-                  <Bug className="h-3.5 w-3.5" />
-                  <span>Debug</span>
-                </div>
-              ) : null}
-
-              <ToggleGroup
-                type="multiple"
-                value={debugGroupValue}
-                onValueChange={(values) => {
-                  const next = new Set(values);
-                  const nextWireframe = next.has('wireframe');
-                  onDebugWireframeChange(nextWireframe);
-                  onDebugWireframeOnlyChange(nextWireframe && next.has('wireframe-only'));
-                  onDebugShowVertexIndicesChange(next.has('vertex'));
-                  onDebugShowFaceIndicesChange(next.has('face') && hasIndexedFaces);
-                  onDebugHighlightOrphansChange(next.has('orphans'));
-                  onDebugHighlightDegeneratesChange(next.has('degenerates'));
-                }}
-                className={optionsPanelOpen ? 'justify-start flex-wrap gap-0' : 'flex-col items-center gap-0'}
-              >
-                {[
-                  { value: 'wireframe', label: 'Wireframe', icon: Grid3x3, disabled: false },
-                  { value: 'wireframe-only', label: 'Wireframe Only', icon: Square, disabled: !debugWireframe },
-                  { value: 'vertex', label: 'Vertex Labels', icon: Circle, disabled: false },
-                  { value: 'face', label: 'Face Labels', icon: Triangle, disabled: !hasIndexedFaces },
-                  { value: 'orphans', label: 'Orphans', icon: Focus, disabled: false },
-                  { value: 'degenerates', label: 'Degenerates', icon: TriangleAlert, disabled: false }
-                ].map((option) => {
-                  const Icon = option.icon;
-                  const item = (
-                    <ToggleGroupItem
-                      key={option.value}
-                      value={option.value}
-                      size="sm"
-                      variant="outline"
-                      aria-label={`Debug ${option.label}`}
-                      disabled={option.disabled}
-                      className={`rounded-none ${
-                        optionsPanelOpen
-                          ? 'first:rounded-l-md last:rounded-r-md border-l-0 first:border-l justify-start data-[state=on]:bg-primary data-[state=on]:text-primary-foreground data-[state=on]:border-primary data-[state=off]:bg-background data-[state=off]:text-foreground'
-                          : `first:rounded-t-md last:rounded-b-md border-t-0 first:border-t border-l border-r h-8 w-8 p-0 justify-center ${
-                              debugGroupValue.includes(option.value)
-                                ? 'bg-blue-600 text-white ring-2 ring-blue-500 border-blue-500 relative z-10 hover:bg-blue-600 hover:text-white'
-                                : 'bg-background text-foreground hover:bg-background hover:text-foreground'
-                            }`
-                      }`}
-                    >
-                      {optionsPanelOpen ? <span>{option.label}</span> : <Icon className="h-4 w-4" />}
-                    </ToggleGroupItem>
-                  );
-
-                  if (optionsPanelOpen) {
-                    return item;
-                  }
-                  return (
-                    <Tooltip key={option.value}>
-                      <TooltipTrigger asChild>{item}</TooltipTrigger>
-                      <TooltipContent side="left">{`Debug: ${option.label}`}</TooltipContent>
-                    </Tooltip>
-                  );
-                })}
-              </ToggleGroup>
-
-              {optionsPanelOpen ? (
-                <div className="pt-1">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="w-full justify-center"
-                    onClick={onClearDebug}
-                    disabled={debugGroupValue.length === 0}
-                  >
-                    Clear Debug
-                  </Button>
-                </div>
-              ) : (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      aria-label="Clear Debug"
-                      className="h-8 w-8 p-0"
-                      onClick={onClearDebug}
-                      disabled={debugGroupValue.length === 0}
-                    >
-                      <CircleOff className="h-4 w-4" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent side="left">Clear Debug</TooltipContent>
-                </Tooltip>
-              )}
-            </div>
+            <DebugControls
+              optionsPanelOpen={optionsPanelOpen}
+              debugWireframe={debugWireframe}
+              debugWireframeOnly={debugWireframeOnly}
+              debugShowVertexIndices={debugShowVertexIndices}
+              debugShowFaceIndices={debugShowFaceIndices}
+              debugHighlightOrphans={debugHighlightOrphans}
+              debugHighlightDegenerates={debugHighlightDegenerates}
+              hasIndexedFaces={hasIndexedFaces}
+              onDebugWireframeChange={onDebugWireframeChange}
+              onDebugWireframeOnlyChange={onDebugWireframeOnlyChange}
+              onDebugShowVertexIndicesChange={onDebugShowVertexIndicesChange}
+              onDebugShowFaceIndicesChange={onDebugShowFaceIndicesChange}
+              onDebugHighlightOrphansChange={onDebugHighlightOrphansChange}
+              onDebugHighlightDegeneratesChange={onDebugHighlightDegeneratesChange}
+              onClearDebug={onClearDebug}
+            />
           </div>
         </ScrollArea>
       </SidebarContent>
