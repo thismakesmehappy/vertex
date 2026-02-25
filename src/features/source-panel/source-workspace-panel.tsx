@@ -36,6 +36,9 @@ type SourceWorkspacePanelProps = {
   onSaveAsNewFile: () => Promise<void> | void;
   isLargeSourceDeferred: boolean;
   selectedFileName: string;
+  recentFilesSupported: boolean;
+  recentFileOptions: SelectOption[];
+  onOpenRecentFile: (recentId: string) => Promise<void> | void;
   inputFormatMode: string;
   parseInputFormatOptions: SelectOption[];
   onInputFormatModeChange: (value: string) => void;
@@ -81,6 +84,9 @@ export function SourceWorkspacePanel({
   onSaveAsNewFile,
   isLargeSourceDeferred,
   selectedFileName,
+  recentFilesSupported,
+  recentFileOptions,
+  onOpenRecentFile,
   inputFormatMode,
   parseInputFormatOptions,
   onInputFormatModeChange,
@@ -155,6 +161,38 @@ export function SourceWorkspacePanel({
                 ) : null}
               </div>
               <p className="truncate text-xs text-muted-foreground">Selected: {selectedFileName}</p>
+              {recentFilesSupported ? (
+                <div className="space-y-1">
+                  <Label htmlFor="recent-source-file" className="text-xs">
+                    Recent
+                  </Label>
+                  <NativeSelect
+                    id="recent-source-file"
+                    aria-label="Recent Files"
+                    defaultValue=""
+                    disabled={isReadingFile || isParsing || recentFileOptions.length === 0}
+                    onChange={(event) => {
+                      const nextId = event.target.value;
+                      if (!nextId) {
+                        return;
+                      }
+                      void onOpenRecentFile(nextId);
+                      event.target.value = '';
+                    }}
+                    className="w-full"
+                    size="sm"
+                  >
+                    <NativeSelectOption value="">
+                      {recentFileOptions.length > 0 ? 'Open recent file...' : 'No recent files'}
+                    </NativeSelectOption>
+                    {recentFileOptions.map((option) => (
+                      <NativeSelectOption key={option.value} value={option.value}>
+                        {option.label}
+                      </NativeSelectOption>
+                    ))}
+                  </NativeSelect>
+                </div>
+              ) : null}
               <a href="docs/vtx-format.html" target="_blank" rel="noreferrer" className="inline-block text-xs text-blue-700 underline">
                 VTX format docs
               </a>

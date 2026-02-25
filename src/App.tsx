@@ -49,6 +49,14 @@ import {
   wrapRotationY,
   zoomPercentToRadius
 } from './app/viewport-math';
+import {
+  getRecentFileHandleById,
+  listRecentFileHandles,
+  rememberRecentFileHandle,
+  removeRecentFileHandle,
+  supportsRecentFileHandleStorage,
+  type RecentFileSummary
+} from './app/recent-file-handles';
 import { useLeftPanelResizer, usePersistedUiLayoutAndDebugPreferences } from './app/hooks/use-ui-layout-preferences';
 
 type ExportFormat = 'vtx' | 'obj' | 'gltf';
@@ -85,6 +93,7 @@ const FORMAT_LABEL: Record<MeshSourceFormat, string> = {
 const LARGE_EDITOR_TEXT_THRESHOLD = 1_000_000;
 const LEFT_PANEL_DEFAULT_WIDTH = 340;
 const LEFT_PANEL_RESIZE_CLICK_DRAG_THRESHOLD_PX = 4;
+const RECENT_SOURCE_FILES_LIMIT = 5;
 
 type SolidColorPresetId = (typeof SOLID_COLOR_PRESETS)[number]['id'] | 'custom';
 
@@ -144,6 +153,7 @@ export function App(): JSX.Element {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [liveFileHandle, setLiveFileHandle] = useState<LiveFileHandle | null>(null);
   const [selectedFileName, setSelectedFileName] = useState<string>('No file selected');
+  const [recentSourceFiles, setRecentSourceFiles] = useState<RecentFileSummary[]>([]);
   const [result, setResult] = useState<ParseResult | null>(null);
   const [meshVisible, setMeshVisible] = useState<boolean>(false);
   const [statusNote, setStatusNote] = useState<string>('Select a mesh file to begin');
@@ -210,6 +220,7 @@ export function App(): JSX.Element {
 
   const supportsFileHandleOpen = typeof capabilityWindow.showOpenFilePicker === 'function';
   const supportsFileHandleSaveAs = typeof capabilityWindow.showSaveFilePicker === 'function';
+  const supportsRecentSourceFileStorage = supportsFileHandleOpen && supportsRecentFileHandleStorage();
 
   const activeSourceText = deferredSourceText ?? editorText;
   const isLargeSourceDeferred = deferredSourceText !== null;
@@ -353,6 +364,38 @@ export function App(): JSX.Element {
       fileReaderRef.current = null;
     };
   }, [clearActiveWorker]);
+
+  const refreshRecentSourceFiles = useCallback(async (): Promise<void> => {
+    if (!supportsRecentSourceFileStorage) {
+      setRecentSourceFiles([]);
+      return;
+    }
+    try {
+      const items = await listRecentFileHandles(RECENT_SOURCE_FILES_LIMIT);
+      setRecentSourceFiles(items);
+    } catch {
+      setRecentSourceFiles([]);
+    }
+  }, [supportsRecentSourceFileStorage]);
+
+  const rememberRecentSourceFile = useCallback(
+    async (handle: LiveFileHandle, fileName: string): Promise<void> => {
+      if (!supportsRecentSourceFileStorage) {
+        return;
+      }
+      try {
+        const items = await rememberRecentFileHandle(handle, fileName, RECENT_SOURCE_FILES_LIMIT);
+        setRecentSourceFiles(items);
+      } catch {
+        // ignore recent-file persistence failures
+      }
+    },
+    [supportsRecentSourceFileStorage]
+  );
+
+  useEffect(() => {
+    void refreshRecentSourceFiles();
+  }, [refreshRecentSourceFiles]);
 
   const applyParsedResult = useCallback(
     (parsed: ParseResult, source: string, action: ParseAction, parsedFormat: MeshSourceFormat): void => {
@@ -687,6 +730,9 @@ export function App(): JSX.Element {
       if (shouldDeferEditor) {
         setStatusNote('Large file loaded in responsive mode. Click "Load Full Editor" only if you need to edit text.');
       }
+      if (handle) {
+        void rememberRecentSourceFile(handle, file.name);
+      }
       await parseSource(text, 'load', file.name);
       if (loadRequestIdRef.current === requestId) {
         setFileLoadProgress(0);
@@ -753,6 +799,53 @@ export function App(): JSX.Element {
         return;
       }
       setStatusNote('Live file open failed.');
+    }
+  }
+
+  async function handleOpenRecentSourceFile(recentId: string): Promise<void> {
+    if (!supportsRecentSourceFileStorage) {
+      return;
+    }
+    try {
+      const handle = await getRecentFileHandleById(recentId);
+      if (!handle) {
+        setStatusNote('Recent file is no longer available.');
+        await refreshRecentSourceFiles();
+        return;
+      }
+
+      const permissionAwareHandle = handle as {
+        queryPermission?: (descriptor: { mode: 'read' | 'readwrite' }) => Promise<PermissionState>;
+        requestPermission?: (descriptor: { mode: 'read' | 'readwrite' }) => Promise<PermissionState>;
+      };
+      if (typeof permissionAwareHandle.queryPermission === 'function') {
+        let permission = await permissionAwareHandle.queryPermission({ mode: 'read' });
+        if (permission !== 'granted' && typeof permissionAwareHandle.requestPermission === 'function') {
+          permission = await permissionAwareHandle.requestPermission({ mode: 'read' });
+        }
+        if (permission !== 'granted') {
+          setStatusNote('Recent file access was not granted.');
+          return;
+        }
+      }
+
+      const file = await handle.getFile();
+      await handleFileSelection(file, handle as LiveFileHandle);
+    } catch (error) {
+      if (error instanceof DOMException && (error.name === 'NotFoundError' || error.name === 'DataError')) {
+        try {
+          const items = await removeRecentFileHandle(recentId, RECENT_SOURCE_FILES_LIMIT);
+          setRecentSourceFiles(items);
+        } catch {
+          await refreshRecentSourceFiles();
+        }
+        setStatusNote('Recent file entry is no longer valid.');
+        return;
+      }
+      if (error instanceof DOMException && error.name === 'AbortError') {
+        return;
+      }
+      setStatusNote('Failed to open recent file.');
     }
   }
 
@@ -862,6 +955,7 @@ export function App(): JSX.Element {
       setSelectedFile(latestFile);
       setSelectedFileName(latestFile.name);
       setFileBaselineText(editorText);
+      void rememberRecentSourceFile(handle, latestFile.name);
       setStatusNote(`Saved as ${latestFile.name}`);
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') {
@@ -1379,6 +1473,11 @@ export function App(): JSX.Element {
           onSaveAsNewFile={handleSaveAsNewFile}
           isLargeSourceDeferred={isLargeSourceDeferred}
           selectedFileName={selectedFileName}
+          recentFilesSupported={supportsRecentSourceFileStorage}
+          recentFileOptions={recentSourceFiles.map((item) => ({ value: item.id, label: item.name }))}
+          onOpenRecentFile={(recentId) => {
+            void handleOpenRecentSourceFile(recentId);
+          }}
           inputFormatMode={inputFormatMode}
           parseInputFormatOptions={parseInputFormatOptions}
           onInputFormatModeChange={(value) => setInputFormatMode(value as ParseInputFormat)}
