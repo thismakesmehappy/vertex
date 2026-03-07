@@ -215,7 +215,7 @@ export function parseObj(source: string): ParseResult {
 
       const nextIndex = vertexRows.length + 1;
       vertexRows.push(row);
-      vertexRowLines.push(faceVertex.line);
+      vertexRowLines.push(positionLines[faceVertex.v - 1] ?? faceVertex.line);
       vertexMap.set(key, nextIndex);
       return nextIndex;
     }

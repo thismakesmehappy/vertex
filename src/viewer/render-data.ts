@@ -26,6 +26,11 @@ type TriangleBuildResult = {
   faceSourceLines: number[];
 };
 
+type BuildRenderDataOptions = {
+  includeSourceLineData?: boolean;
+  includeDebugAnalysis?: boolean;
+};
+
 function getAttributeOffset(mesh: MeshData, name: string): number {
   let cursor = 0;
   for (const attribute of mesh.attributes) {
@@ -54,7 +59,7 @@ function getColorOffset(mesh: MeshData): { offset: number; kind: 'int' | 'float'
   return null;
 }
 
-function getTriangles(mesh: MeshData): TriangleBuildResult {
+function getTriangles(mesh: MeshData, includeSourceLineData: boolean): TriangleBuildResult {
   const triangles: number[] = [];
   const faceSourceLines: number[] = [];
   const vertexCount = mesh.vertexRows.length;
@@ -69,7 +74,9 @@ function getTriangles(mesh: MeshData): TriangleBuildResult {
         continue;
       }
       triangles.push(a, b, c);
-      faceSourceLines.push(mesh.indexRowLines[faceIndex] ?? -1);
+      if (includeSourceLineData) {
+        faceSourceLines.push(mesh.indexRowLines[faceIndex] ?? -1);
+      }
     }
     return { triangles, faceSourceLines };
   }
@@ -77,7 +84,9 @@ function getTriangles(mesh: MeshData): TriangleBuildResult {
   if (mesh.primitive === 'triangles') {
     for (let i = 0; i + 2 < vertexCount; i += 3) {
       triangles.push(i, i + 1, i + 2);
-      faceSourceLines.push(mesh.vertexRowLines[i] ?? -1);
+      if (includeSourceLineData) {
+        faceSourceLines.push(mesh.vertexRowLines[i] ?? -1);
+      }
     }
     return { triangles, faceSourceLines };
   }
@@ -89,7 +98,9 @@ function getTriangles(mesh: MeshData): TriangleBuildResult {
       } else {
         triangles.push(i + 1, i, i + 2);
       }
-      faceSourceLines.push(mesh.vertexRowLines[i] ?? -1);
+      if (includeSourceLineData) {
+        faceSourceLines.push(mesh.vertexRowLines[i] ?? -1);
+      }
     }
     return { triangles, faceSourceLines };
   }
@@ -97,7 +108,9 @@ function getTriangles(mesh: MeshData): TriangleBuildResult {
   if (mesh.primitive === 'triangle_fan') {
     for (let i = 1; i + 1 < vertexCount; i += 1) {
       triangles.push(0, i, i + 1);
-      faceSourceLines.push(mesh.vertexRowLines[0] ?? -1);
+      if (includeSourceLineData) {
+        faceSourceLines.push(mesh.vertexRowLines[0] ?? -1);
+      }
     }
   }
 
@@ -109,8 +122,11 @@ export function buildRenderData(
   handedness: HandednessMode,
   winding: WindingMode,
   shading: ShadingMode,
-  colorMode: ColorMode
+  colorMode: ColorMode,
+  options?: BuildRenderDataOptions
 ): RenderData | null {
+  const includeSourceLineData = options?.includeSourceLineData ?? true;
+  const includeDebugAnalysis = options?.includeDebugAnalysis ?? true;
   const positionOffset = getAttributeOffset(mesh, 'vertex3');
   if (positionOffset === -1 || mesh.vertexRows.length === 0) {
     return null;
@@ -175,8 +191,10 @@ export function buildRenderData(
 
   const orphanVertexIndices: number[] = [];
   const degenerateFaceIndices: Array<[number, number, number]> = [];
-  const vertexSourceLines = mesh.vertexRows.map((_, index) => mesh.vertexRowLines[index] ?? -1);
-  if (mesh.indices.length > 0) {
+  const vertexSourceLines = includeSourceLineData
+    ? mesh.vertexRows.map((_, index) => mesh.vertexRowLines[index] ?? -1)
+    : [];
+  if (includeDebugAnalysis && mesh.indices.length > 0) {
     const usedVertexIndices = new Set<number>();
     for (const triangle of mesh.indices) {
       const a = triangle[0] - mesh.indexBase;
@@ -226,7 +244,7 @@ export function buildRenderData(
     };
   }
 
-  const { triangles, faceSourceLines } = getTriangles(mesh);
+  const { triangles, faceSourceLines } = getTriangles(mesh, includeSourceLineData);
   const flipForHandedness = handedness === 'left-handed';
   const flipForWinding = winding === 'CW';
   const shouldFlip = flipForHandedness !== flipForWinding;

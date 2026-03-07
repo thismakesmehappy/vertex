@@ -31,5 +31,15 @@ f 1 2 3 4`;
       [1, 3, 4]
     ]);
   });
-});
 
+  it('maps generated vertex rows back to original OBJ vertex lines', () => {
+    const source = `v 0 0 0
+v 1 0 0
+v 0 1 0
+f 1 2 3`;
+
+    const parsed = parseObj(source);
+    expect(parsed.mesh.vertexRowLines).toEqual([1, 2, 3]);
+    expect(parsed.mesh.indexRowLines).toEqual([4]);
+  });
+});

@@ -21,6 +21,7 @@ type StatusDiagnosticsPanelProps = {
   parseProgress: number;
   parseProgressStageLabel: string;
   diagnostics: Diagnostic[];
+  onDiagnosticPick?: (diagnostic: Diagnostic) => void;
 };
 
 export function StatusDiagnosticsPanel({
@@ -38,7 +39,8 @@ export function StatusDiagnosticsPanel({
   isParsing,
   parseProgress,
   parseProgressStageLabel,
-  diagnostics
+  diagnostics,
+  onDiagnosticPick
 }: StatusDiagnosticsPanelProps): JSX.Element | null {
   if (!open) {
     return null;
@@ -96,13 +98,20 @@ export function StatusDiagnosticsPanel({
           ) : (
             <ul className="space-y-1">
               {diagnostics.map((diag, index) => (
-                <li key={`${diag.code}-${diag.line}-${index}`} className="rounded border border-border p-2">
-                  <div className="mb-1 flex flex-wrap items-center gap-2">
-                    <Badge variant={diag.severity === 'error' ? 'destructive' : 'outline'}>{diag.severity}</Badge>
-                    <Badge variant="secondary">{diag.code}</Badge>
-                    <span>line {diag.line}</span>
-                  </div>
-                  <p>{diag.message}</p>
+                <li key={`${diag.code}-${diag.line}-${index}`}>
+                  <button
+                    type="button"
+                    className="w-full rounded border border-border p-2 text-left transition-colors hover:bg-muted/50"
+                    onClick={() => onDiagnosticPick?.(diag)}
+                    title={onDiagnosticPick ? 'Jump to source line' : undefined}
+                  >
+                    <div className="mb-1 flex flex-wrap items-center gap-2">
+                      <Badge variant={diag.severity === 'error' ? 'destructive' : 'outline'}>{diag.severity}</Badge>
+                      <Badge variant="secondary">{diag.code}</Badge>
+                      <span>line {diag.line}</span>
+                    </div>
+                    <p>{diag.message}</p>
+                  </button>
                 </li>
               ))}
             </ul>
