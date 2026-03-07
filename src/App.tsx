@@ -20,7 +20,7 @@ import { exportGltf, type GltfIndexMode } from './core/exporters/gltf';
 import { exportObj } from './core/exporters/obj';
 import { exportVtx } from './core/exporters/vtx';
 import { parseResultHasNormals, parseResultHasVertexColor } from './core/mesh/capabilities';
-import type { ParseResult } from './core/mesh/types';
+import type { Diagnostic, ParseResult } from './core/mesh/types';
 import { parseMesh, type ParseProgressStage } from './core/parser/parseMesh';
 import { parseByFormat } from './core/parser/parseByFormat';
 import { detectFormatFromText, resolveInputFormat, type MeshSourceFormat, type ParseInputFormat } from './core/parser/sourceFormat';
@@ -31,9 +31,13 @@ import { ViewportPane } from './features/viewport-pane/viewport-pane';
 import type {
   ColorMode,
   CullingMode,
+  DebugInspectPick,
+  DebugLineImpact,
   HandednessMode,
+  InspectPickMode,
   ProjectionMode,
   ShadingMode,
+  SourceMappingConfidence,
   WindingMode
 } from './features/viewer-types';
 import {
@@ -94,6 +98,7 @@ const LARGE_EDITOR_TEXT_THRESHOLD = 1_000_000;
 const LEFT_PANEL_DEFAULT_WIDTH = 340;
 const LEFT_PANEL_RESIZE_CLICK_DRAG_THRESHOLD_PX = 4;
 const RECENT_SOURCE_FILES_LIMIT = 5;
+const ENABLE_MOUSE_DRAG_ROTATION = false;
 
 type SolidColorPresetId = (typeof SOLID_COLOR_PRESETS)[number]['id'] | 'custom';
 
@@ -130,10 +135,98 @@ function formatParseStage(stage: ParseProgressStage): string {
   }
 }
 
+function resolveDiagnosticMappingConfidence(sourceFormat: MeshSourceFormat, line: number): SourceMappingConfidence {
+  if (!Number.isInteger(line) || line < 1) {
+    return 'unavailable';
+  }
+  if (sourceFormat === 'vtx' || sourceFormat === 'obj') {
+    return 'exact';
+  }
+  if (sourceFormat === 'gltf') {
+    return 'approximate';
+  }
+  return 'approximate';
+}
+
 function includesIgnoredDataWarnings(parsed: ParseResult): boolean {
   return parsed.diagnostics.some(
     (diag) => diag.severity === 'warning' && diag.message.toLowerCase().includes('ignored')
   );
+}
+
+function estimateLineImpactFromParseResult(parsed: ParseResult | null, line: number | null): DebugLineImpact | null {
+  if (!parsed || !Number.isInteger(line) || (line ?? 0) < 1) {
+    return null;
+  }
+
+  const resolvedLine = line as number;
+  const sampleVertexIndices: number[] = [];
+  const sampleFaceIndices: number[] = [];
+  let vertexCount = 0;
+  let faceCount = 0;
+  const sampleLimit = 8;
+  const { mesh } = parsed;
+
+  for (let vertexIndex = 0; vertexIndex < mesh.vertexRowLines.length; vertexIndex += 1) {
+    if (mesh.vertexRowLines[vertexIndex] !== resolvedLine) {
+      continue;
+    }
+    vertexCount += 1;
+    if (sampleVertexIndices.length < sampleLimit) {
+      sampleVertexIndices.push(vertexIndex);
+    }
+  }
+
+  if (mesh.indices.length > 0) {
+    for (let faceIndex = 0; faceIndex < mesh.indexRowLines.length; faceIndex += 1) {
+      if (mesh.indexRowLines[faceIndex] !== resolvedLine) {
+        continue;
+      }
+      faceCount += 1;
+      if (sampleFaceIndices.length < sampleLimit) {
+        sampleFaceIndices.push(faceIndex);
+      }
+    }
+  } else if (mesh.primitive === 'triangles') {
+    const faceTotal = Math.floor(mesh.vertexRows.length / 3);
+    for (let faceIndex = 0; faceIndex < faceTotal; faceIndex += 1) {
+      const sourceLine = mesh.vertexRowLines[faceIndex * 3] ?? -1;
+      if (sourceLine !== resolvedLine) {
+        continue;
+      }
+      faceCount += 1;
+      if (sampleFaceIndices.length < sampleLimit) {
+        sampleFaceIndices.push(faceIndex);
+      }
+    }
+  } else if (mesh.primitive === 'triangle_strip') {
+    for (let faceIndex = 0; faceIndex + 2 < mesh.vertexRows.length; faceIndex += 1) {
+      const sourceLine = mesh.vertexRowLines[faceIndex] ?? -1;
+      if (sourceLine !== resolvedLine) {
+        continue;
+      }
+      faceCount += 1;
+      if (sampleFaceIndices.length < sampleLimit) {
+        sampleFaceIndices.push(faceIndex);
+      }
+    }
+  } else if (mesh.primitive === 'triangle_fan') {
+    const sourceLine = mesh.vertexRowLines[0] ?? -1;
+    if (sourceLine === resolvedLine) {
+      faceCount = Math.max(0, mesh.vertexRows.length - 2);
+      for (let faceIndex = 0; faceIndex < Math.min(faceCount, sampleLimit); faceIndex += 1) {
+        sampleFaceIndices.push(faceIndex);
+      }
+    }
+  }
+
+  return {
+    line: resolvedLine,
+    vertexCount,
+    faceCount,
+    sampleVertexIndices,
+    sampleFaceIndices
+  };
 }
 
 function SidebarOpenBridge({ onChange }: { onChange: (open: boolean) => void }): null {
@@ -202,6 +295,20 @@ export function App(): JSX.Element {
   const [optionsPanelOpen, setOptionsPanelOpen] = useState<boolean>(false);
   const [statusPanelOpen, setStatusPanelOpen] = useState<boolean>(false);
   const [editorJumpRequest, setEditorJumpRequest] = useState<{ line: number; token: number } | null>(null);
+  const [editorSelectionIndicator, setEditorSelectionIndicator] = useState<{
+    label: string;
+    line: number | null;
+    confidence: SourceMappingConfidence;
+  } | null>(null);
+  const [editorHoverIndicator, setEditorHoverIndicator] = useState<{
+    label: string;
+    line: number | null;
+    confidence: SourceMappingConfidence;
+  } | null>(null);
+  const [activeEditorLine, setActiveEditorLine] = useState<number | null>(null);
+  const [inspectPickMode, setInspectPickMode] = useState<InspectPickMode>('vertex');
+  const [minimapShown, setMinimapShown] = useState<boolean>(true);
+  const [minimapSizePx, setMinimapSizePx] = useState<number>(176);
   const {
     leftPanelWidth,
     setLeftPanelWidth,
@@ -239,7 +346,14 @@ export function App(): JSX.Element {
   };
 
   const diagnostics = useMemo(() => result?.diagnostics ?? [], [result]);
+  const currentLineImpact = useMemo<DebugLineImpact | null>(
+    () => estimateLineImpactFromParseResult(result, activeEditorLine),
+    [activeEditorLine, result]
+  );
   const hasIndexedFaces = useMemo(() => Boolean(result?.mesh.indices.length), [result]);
+  const debugInspectEnabled = debugShowVertexIndices || debugShowFaceIndices;
+  const effectiveInspectShowVertex = debugInspectEnabled && hasIndexedFaces;
+  const effectiveInspectShowFace = debugInspectEnabled;
   const hasVertexColor = useMemo(() => parseResultHasVertexColor(result), [result]);
   const hasNormals = useMemo(() => parseResultHasNormals(result), [result]);
   const errorCount = useMemo(() => diagnostics.filter((item) => item.severity === 'error').length, [diagnostics]);
@@ -328,16 +442,29 @@ export function App(): JSX.Element {
   }, [colorMode, hasNormals, hasVertexColor]);
 
   useEffect(() => {
-    if (!hasIndexedFaces && debugShowFaceIndices) {
-      setDebugShowFaceIndices(false);
+    if (hasIndexedFaces) {
+      return;
     }
-  }, [debugShowFaceIndices, hasIndexedFaces]);
+    if (debugShowVertexIndices) {
+      setDebugShowVertexIndices(false);
+    }
+    if ((debugShowVertexIndices || debugShowFaceIndices) && !debugShowFaceIndices) {
+      setDebugShowFaceIndices(true);
+    }
+  }, [debugShowFaceIndices, debugShowVertexIndices, hasIndexedFaces]);
 
   useEffect(() => {
     if (!debugWireframe && debugWireframeOnly) {
       setDebugWireframeOnly(false);
     }
   }, [debugWireframe, debugWireframeOnly]);
+
+  useEffect(() => {
+    if (!debugShowVertexIndices && !debugShowFaceIndices) {
+      setEditorSelectionIndicator(null);
+      setEditorHoverIndicator(null);
+    }
+  }, [debugShowFaceIndices, debugShowVertexIndices]);
 
   useEffect(() => {
     setRotationXInput(formatRotationValue(rotationX));
@@ -407,6 +534,9 @@ export function App(): JSX.Element {
       setLastParsedSource(source);
       setResult(parsed);
       setMeshVisible(parsed.mesh.vertexRows.length > 0);
+      setEditorSelectionIndicator(null);
+      setEditorHoverIndicator(null);
+      setActiveEditorLine(null);
       setColorMode((current) => {
         if (action === 'load' || action === 'reload' || action === 'parse') {
           return preferredColorMode;
@@ -1048,20 +1178,87 @@ export function App(): JSX.Element {
     setStatusNote('Loaded full text into editor.');
   }
 
-  const handleDebugLabelPick = useCallback(
-    ({ sourceLine }: { sourceLine: number }) => {
+  const requestEditorJump = useCallback(
+    ({
+      line,
+      confidence,
+      sourceLabel
+    }: {
+      line: number | null;
+      confidence: SourceMappingConfidence;
+      sourceLabel: string;
+    }): void => {
       if (isLargeSourceDeferred) {
         setStatusNote('Editor text is deferred. Click "Load Full Editor" to jump to source lines.');
         return;
       }
+
+      if (confidence === 'unavailable' || !line || line < 1) {
+        setStatusNote(`${sourceLabel}: source-line mapping unavailable.`);
+        return;
+      }
+
       editorJumpTokenRef.current += 1;
       setEditorJumpRequest({
-        line: sourceLine,
+        line,
         token: editorJumpTokenRef.current
       });
+      setActiveEditorLine(line);
+
+      if (confidence === 'approximate') {
+        setStatusNote(`Jumped to line ${line} from ${sourceLabel} (approximate mapping).`);
+        return;
+      }
+      setStatusNote(`Jumped to line ${line} from ${sourceLabel}.`);
     },
     [isLargeSourceDeferred]
   );
+
+  const handleDiagnosticPick = useCallback(
+    (diagnostic: Diagnostic): void => {
+      requestEditorJump({
+        line: diagnostic.line,
+        confidence: resolveDiagnosticMappingConfidence(sourceFormat, diagnostic.line),
+        sourceLabel: `diagnostic ${diagnostic.code}`
+      });
+    },
+    [requestEditorJump, sourceFormat]
+  );
+
+  const handleDebugInspectPick = useCallback(
+    ({ kind, index, sourceLine, confidence, relatedSourceLines }: DebugInspectPick) => {
+      const label = `${kind === 'vertex' ? 'vertex v' : 'face f'}${index}`;
+      setEditorSelectionIndicator({
+        label: `${kind === 'vertex' ? 'v' : 'f'}${index}`,
+        line: sourceLine,
+        confidence
+      });
+      requestEditorJump({
+        line: sourceLine,
+        confidence,
+        sourceLabel: label
+      });
+      if (sourceLine && confidence !== 'unavailable' && relatedSourceLines.length > 1) {
+        const related = relatedSourceLines.filter((line) => line !== sourceLine);
+        if (related.length > 0) {
+          setStatusNote((previous) => `${previous} Related lines: ${related.join(', ')}.`);
+        }
+      }
+    },
+    [requestEditorJump]
+  );
+
+  const handleDebugInspectHover = useCallback((pick: DebugInspectPick | null): void => {
+    if (!pick) {
+      setEditorHoverIndicator(null);
+      return;
+    }
+    setEditorHoverIndicator({
+      label: `${pick.kind === 'vertex' ? 'v' : 'f'}${pick.index}`,
+      line: pick.sourceLine,
+      confidence: pick.confidence
+    });
+  }, []);
 
   function handleSolidColorPresetChange(value: string): void {
     const presetId = value as SolidColorPresetId;
@@ -1108,6 +1305,8 @@ export function App(): JSX.Element {
     setCameraRadiusScale(1);
     setCameraRadiusInput(formatZoomPercentValue(radiusToZoomPercent(1)));
     setCameraRadiusError(null);
+    setInspectPickMode('vertex');
+    setMinimapShown(true);
   }
 
   function handleRotationXInputChange(value: string): void {
@@ -1227,6 +1426,9 @@ export function App(): JSX.Element {
     if (target.closest('[data-viewport-control="true"]')) {
       return;
     }
+    if (!ENABLE_MOUSE_DRAG_ROTATION) {
+      return;
+    }
 
     dragRef.current.active = true;
     dragRef.current.pointerId = event.pointerId;
@@ -1236,6 +1438,9 @@ export function App(): JSX.Element {
   }
 
   function handleViewportPointerMove(event: ReactPointerEvent<HTMLDivElement>): void {
+    if (!ENABLE_MOUSE_DRAG_ROTATION) {
+      return;
+    }
     if (!dragRef.current.active || dragRef.current.pointerId !== event.pointerId) {
       return;
     }
@@ -1250,6 +1455,9 @@ export function App(): JSX.Element {
   }
 
   function handleViewportPointerUp(event: ReactPointerEvent<HTMLDivElement>): void {
+    if (!ENABLE_MOUSE_DRAG_ROTATION) {
+      return;
+    }
     if (dragRef.current.pointerId !== event.pointerId) {
       return;
     }
@@ -1509,7 +1717,10 @@ export function App(): JSX.Element {
           onLoadFullEditor={handleLoadFullEditor}
           editorText={editorText}
           onEditorTextChange={setEditorText}
+          onEditorCursorLineChange={setActiveEditorLine}
           editorJumpRequest={editorJumpRequest}
+          editorSelectionIndicator={editorSelectionIndicator}
+          lineImpact={currentLineImpact}
         />
 
         <div
@@ -1542,17 +1753,28 @@ export function App(): JSX.Element {
           debugSettings={{
             wireframe: debugWireframe,
             wireframeOnly: debugWireframeOnly,
-            showVertexIndices: debugShowVertexIndices,
-            showFaceIndices: debugShowFaceIndices,
+            showVertexIndices: effectiveInspectShowVertex,
+            showFaceIndices: effectiveInspectShowFace,
             highlightOrphans: debugHighlightOrphans,
             highlightDegenerates: debugHighlightDegenerates
           }}
+          hasIndexedFaces={hasIndexedFaces}
           cameraState={{
             rotationX,
             rotationY,
             cameraRadiusScale
           }}
-          onDebugLabelPick={handleDebugLabelPick}
+          inspectSourceLine={activeEditorLine}
+          inspectPickMode={inspectPickMode}
+          onInspectPickModeChange={setInspectPickMode}
+          inspectSelection={editorSelectionIndicator}
+          inspectHover={editorHoverIndicator}
+          minimapShown={minimapShown}
+          onMinimapShownChange={setMinimapShown}
+          minimapSizePx={minimapSizePx}
+          onMinimapSizeChange={setMinimapSizePx}
+          onDebugInspectPick={handleDebugInspectPick}
+          onDebugInspectHover={handleDebugInspectHover}
           interactionHandlers={{
             onViewportPointerDown: handleViewportPointerDown,
             onViewportPointerMove: handleViewportPointerMove,
@@ -1593,7 +1815,8 @@ export function App(): JSX.Element {
             isParsing,
             parseProgress,
             parseProgressStageLabel: formatParseStage(parseProgressStage),
-            diagnostics
+            diagnostics,
+            onDiagnosticPick: handleDiagnosticPick
           }}
         />
 
@@ -1626,8 +1849,8 @@ export function App(): JSX.Element {
           debug={{
             wireframe: debugWireframe,
             wireframeOnly: debugWireframeOnly,
-            showVertexIndices: debugShowVertexIndices,
-            showFaceIndices: debugShowFaceIndices,
+            showVertexIndices: effectiveInspectShowVertex,
+            showFaceIndices: effectiveInspectShowFace,
             highlightOrphans: debugHighlightOrphans,
             highlightDegenerates: debugHighlightDegenerates,
             hasIndexedFaces

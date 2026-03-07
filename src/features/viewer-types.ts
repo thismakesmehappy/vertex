@@ -30,8 +30,21 @@ export type ViewportCameraState = {
   cameraRadiusScale: number;
 };
 
-export type DebugLabelPick = {
+export type SourceMappingConfidence = 'exact' | 'approximate' | 'unavailable';
+export type InspectPickMode = 'face' | 'vertex';
+
+export type DebugInspectPick = {
   kind: 'vertex' | 'face';
   index: number;
-  sourceLine: number;
+  sourceLine: number | null;
+  confidence: SourceMappingConfidence;
+  relatedSourceLines: number[];
+};
+
+export type DebugLineImpact = {
+  line: number;
+  vertexCount: number;
+  faceCount: number;
+  sampleVertexIndices: number[];
+  sampleFaceIndices: number[];
 };

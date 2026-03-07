@@ -7,23 +7,27 @@ import {
   BackSide
 } from 'three';
 import type { MeshData } from '../core/mesh/types';
+import type { MeshSourceFormat } from '../core/parser/sourceFormat';
 import { VIEWPORT_STYLE, VIEWPORT_STYLE_REV } from './viewportStyle';
 import { buildRenderData, type RenderData } from './render-data';
 import type {
   ColorMode,
   CullingMode,
-  DebugLabelPick,
+  DebugInspectPick,
   HandednessMode,
+  InspectPickMode,
   ProjectionMode,
   ShadingMode,
   WindingMode
 } from '../features/viewer-types';
 import { OrbitCamera, CameraRelativeDirectionalLight } from './scene/camera';
 import { AxisDirectionLabels, AxisLines, AxisTicks, PlaneGrid } from './scene/gizmos';
-import { DebugDegenerateFaces, DebugIndexOverlay, DebugOrphanVertices } from './scene/debug-overlays';
+import { DebugDegenerateFaces, DebugInteractiveOverlay, DebugOrphanVertices } from './scene/debug-overlays';
 
 type MeshViewportProps = {
+  testId?: string;
   mesh: MeshData | null;
+  sourceFormat: MeshSourceFormat;
   projection: ProjectionMode;
   culling: CullingMode;
   handedness: HandednessMode;
@@ -40,12 +44,18 @@ type MeshViewportProps = {
   rotationX: number;
   rotationY: number;
   cameraRadiusScale: number;
+  cameraFitMargin?: number;
+  showAxisDirectionLabels?: boolean;
+  inspectSourceLine?: number | null;
+  inspectPickMode?: InspectPickMode;
   debugLabelSourceRowsEnabled?: boolean;
-  onDebugLabelPick?: (pick: DebugLabelPick) => void;
+  onDebugInspectPick?: (pick: DebugInspectPick) => void;
+  onDebugInspectHover?: (pick: DebugInspectPick | null) => void;
 };
 
 function MeshScene({
   renderData,
+  sourceFormat,
   culling,
   shading,
   solidColor,
@@ -58,10 +68,16 @@ function MeshScene({
   rotationX,
   rotationY,
   cameraRadiusScale,
+  cameraFitMargin = 1.1,
+  showAxisDirectionLabels = true,
+  inspectSourceLine,
+  inspectPickMode = 'vertex',
   debugLabelSourceRowsEnabled = false,
-  onDebugLabelPick
+  onDebugInspectPick,
+  onDebugInspectHover
 }: {
   renderData: RenderData;
+  sourceFormat: MeshSourceFormat;
   culling: CullingMode;
   shading: ShadingMode;
   solidColor: string;
@@ -74,8 +90,13 @@ function MeshScene({
   rotationX: number;
   rotationY: number;
   cameraRadiusScale: number;
+  cameraFitMargin?: number;
+  showAxisDirectionLabels?: boolean;
+  inspectSourceLine?: number | null;
+  inspectPickMode?: InspectPickMode;
   debugLabelSourceRowsEnabled?: boolean;
-  onDebugLabelPick?: (pick: DebugLabelPick) => void;
+  onDebugInspectPick?: (pick: DebugInspectPick) => void;
+  onDebugInspectHover?: (pick: DebugInspectPick | null) => void;
 }): JSX.Element {
   const meshOccluderRef = useRef<ThreeMesh | null>(null);
   const styleRev = VIEWPORT_STYLE_REV;
@@ -101,6 +122,7 @@ function MeshScene({
         rotationX={rotationX}
         rotationY={rotationY}
         cameraRadiusScale={cameraRadiusScale}
+        fitMargin={cameraFitMargin}
       />
       <PlaneGrid
         size={gridSize}
@@ -137,7 +159,9 @@ function MeshScene({
       />
       <AxisLines extent={axisExtent} />
       <AxisTicks extent={axisExtent} divisions={tickDivisions} />
-      <AxisDirectionLabels extent={axisExtent} occludeTargets={occludeTargets} styleRev={styleRev} />
+      {showAxisDirectionLabels ? (
+        <AxisDirectionLabels extent={axisExtent} occludeTargets={occludeTargets} styleRev={styleRev} />
+      ) : null}
 
       {shading !== 'unlit' ? (
         <>
@@ -220,15 +244,18 @@ function MeshScene({
           styleRev={styleRev}
         />
       ) : null}
-      {debugShowVertexIndices || debugShowFaceIndices ? (
-        <DebugIndexOverlay
+      {debugShowVertexIndices || debugShowFaceIndices || inspectSourceLine !== null ? (
+        <DebugInteractiveOverlay
           renderData={renderData}
           showVertexLabels={debugShowVertexIndices}
-          showFaceLabels={debugShowFaceIndices && renderData.hasIndexedFaces}
-          occludeTargets={occludeTargets}
+          showFaceLabels={debugShowFaceIndices}
+          sourceFormat={sourceFormat}
+          inspectSourceLine={inspectSourceLine}
+          inspectPickMode={inspectPickMode}
           styleRev={styleRev}
           labelSourceRowsEnabled={debugLabelSourceRowsEnabled}
-          onLabelPick={onDebugLabelPick}
+          onInspectPick={onDebugInspectPick}
+          onInspectHover={onDebugInspectHover}
         />
       ) : null}
     </>
@@ -240,7 +267,9 @@ function supportsWebgl(): boolean {
 }
 
 export function MeshViewport({
+  testId = 'mesh-viewport',
   mesh,
+  sourceFormat,
   projection,
   culling,
   handedness,
@@ -257,15 +286,34 @@ export function MeshViewport({
   rotationX,
   rotationY,
   cameraRadiusScale,
+  cameraFitMargin = 1.1,
+  showAxisDirectionLabels = true,
+  inspectSourceLine = null,
+  inspectPickMode = 'vertex',
   debugLabelSourceRowsEnabled = false,
-  onDebugLabelPick
+  onDebugInspectPick,
+  onDebugInspectHover
 }: MeshViewportProps): JSX.Element {
   const renderData = useMemo(() => {
     if (!mesh) {
       return null;
     }
-    return buildRenderData(mesh, handedness, winding, shading, colorMode);
-  }, [mesh, handedness, shading, winding, colorMode]);
+    return buildRenderData(mesh, handedness, winding, shading, colorMode, {
+      includeSourceLineData: debugShowVertexIndices || debugShowFaceIndices || inspectSourceLine !== null,
+      includeDebugAnalysis: debugHighlightOrphans || debugHighlightDegenerates
+    });
+  }, [
+    mesh,
+    handedness,
+    shading,
+    winding,
+    colorMode,
+    debugShowVertexIndices,
+    debugShowFaceIndices,
+    inspectSourceLine,
+    debugHighlightOrphans,
+    debugHighlightDegenerates
+  ]);
 
   useEffect(() => {
     return () => {
@@ -283,7 +331,7 @@ export function MeshViewport({
 
   return (
     <div
-      data-testid="mesh-viewport"
+      data-testid={testId}
       data-projection={projection}
       data-culling={culling}
       data-handedness={handedness}
@@ -310,6 +358,7 @@ export function MeshViewport({
         >
           <MeshScene
             renderData={renderData as RenderData}
+            sourceFormat={sourceFormat}
             culling={culling}
             shading={shading}
             solidColor={solidColor}
@@ -322,8 +371,13 @@ export function MeshViewport({
             rotationX={rotationX}
             rotationY={rotationY}
             cameraRadiusScale={cameraRadiusScale}
+            cameraFitMargin={cameraFitMargin}
+            showAxisDirectionLabels={showAxisDirectionLabels}
+            inspectSourceLine={inspectSourceLine}
+            inspectPickMode={inspectPickMode}
             debugLabelSourceRowsEnabled={debugLabelSourceRowsEnabled}
-            onDebugLabelPick={onDebugLabelPick}
+            onDebugInspectPick={onDebugInspectPick}
+            onDebugInspectHover={onDebugInspectHover}
           />
         </Canvas>
       )}

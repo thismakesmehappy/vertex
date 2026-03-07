@@ -16,6 +16,7 @@ type SourceCodeEditorProps = {
   className?: string;
   ariaLabel?: string;
   jumpToLineRequest?: SourceLineJumpRequest | null;
+  onCursorLineChange?: (line: number | null) => void;
 };
 
 const setHighlightedLineEffect = StateEffect.define<number | null>();
@@ -103,16 +104,21 @@ export function SourceCodeEditor({
   onChange,
   className,
   ariaLabel = 'Editor',
-  jumpToLineRequest
+  jumpToLineRequest,
+  onCursorLineChange
 }: SourceCodeEditorProps): JSX.Element {
   const shouldUsePlainTextarea =
     typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent || '');
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const clearHighlightTimerRef = useRef<number | null>(null);
   const applyingExternalChangeRef = useRef(false);
   const onChangeRef = useRef(onChange);
+  const onCursorLineChangeRef = useRef(onCursorLineChange);
   const initialValueRef = useRef(value);
   onChangeRef.current = onChange;
+  onCursorLineChangeRef.current = onCursorLineChange;
 
   const contentAttributes = useMemo(
     () =>
@@ -133,9 +139,15 @@ export function SourceCodeEditor({
 
     const updateListener = EditorView.updateListener.of((update) => {
       if (!update.docChanged || applyingExternalChangeRef.current) {
-        return;
+        if (!update.selectionSet) {
+          return;
+        }
+      } else {
+        onChangeRef.current(update.state.doc.toString());
       }
-      onChangeRef.current(update.state.doc.toString());
+
+      const selectionLine = update.state.doc.lineAt(update.state.selection.main.head).number;
+      onCursorLineChangeRef.current?.(selectionLine);
     });
 
     const state = EditorState.create({
@@ -155,6 +167,36 @@ export function SourceCodeEditor({
       view.destroy();
     };
   }, [contentAttributes, shouldUsePlainTextarea]);
+
+  useEffect(() => {
+    return () => {
+      if (clearHighlightTimerRef.current !== null) {
+        window.clearTimeout(clearHighlightTimerRef.current);
+        clearHighlightTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!shouldUsePlainTextarea) {
+      return;
+    }
+    const textarea = textareaRef.current;
+    if (!textarea || !jumpToLineRequest) {
+      return;
+    }
+
+    const lines = textarea.value.split('\n');
+    const lineNumber = Math.max(1, Math.min(jumpToLineRequest.line, Math.max(1, lines.length)));
+    let cursor = 0;
+    for (let lineIndex = 0; lineIndex < lineNumber - 1; lineIndex += 1) {
+      cursor += lines[lineIndex]?.length ?? 0;
+      cursor += 1;
+    }
+    textarea.focus();
+    textarea.setSelectionRange(cursor, cursor);
+    onCursorLineChangeRef.current?.(lineNumber);
+  }, [jumpToLineRequest, shouldUsePlainTextarea]);
 
   useEffect(() => {
     if (shouldUsePlainTextarea) {
@@ -200,15 +242,41 @@ export function SourceCodeEditor({
       ]
     });
     view.focus();
+
+    if (clearHighlightTimerRef.current !== null) {
+      window.clearTimeout(clearHighlightTimerRef.current);
+    }
+    clearHighlightTimerRef.current = window.setTimeout(() => {
+      const activeView = viewRef.current;
+      if (!activeView) {
+        return;
+      }
+      activeView.dispatch({
+        effects: [setHighlightedLineEffect.of(null)]
+      });
+    }, 1800);
   }, [jumpToLineRequest, shouldUsePlainTextarea]);
 
   if (shouldUsePlainTextarea) {
     return (
       <Textarea
+        ref={textareaRef}
         aria-label={ariaLabel}
         className={cn('h-72 resize-none font-mono text-xs leading-5', className)}
         value={value}
         onChange={(event) => onChange(event.target.value)}
+        onClick={(event) => {
+          const textarea = event.currentTarget;
+          const cursor = textarea.selectionStart ?? 0;
+          const line = textarea.value.slice(0, cursor).split('\n').length;
+          onCursorLineChangeRef.current?.(line);
+        }}
+        onKeyUp={(event) => {
+          const textarea = event.currentTarget;
+          const cursor = textarea.selectionStart ?? 0;
+          const line = textarea.value.slice(0, cursor).split('\n').length;
+          onCursorLineChangeRef.current?.(line);
+        }}
       />
     );
   }

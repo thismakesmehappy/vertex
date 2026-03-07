@@ -13,20 +13,21 @@ export function OrbitCamera({
   radius,
   rotationX,
   rotationY,
-  cameraRadiusScale
+  cameraRadiusScale,
+  fitMargin = 1.1
 }: {
   center: Vector3;
   radius: number;
   rotationX: number;
   rotationY: number;
   cameraRadiusScale: number;
+  fitMargin?: number;
 }): null {
   const { camera, size } = useThree();
 
   useEffect(() => {
-    const margin = 1.1;
-    const paddedRadius = Math.max(radius * margin, 0.01);
-    const orbitScale = Math.max(1, cameraRadiusScale);
+    const paddedRadius = Math.max(radius * fitMargin, 0.01);
+    const orbitScale = Math.max(0.12, cameraRadiusScale);
     const yaw = MathUtils.degToRad(rotationY);
     const pitch = MathUtils.degToRad(MathUtils.clamp(rotationX, -90, 90));
     const cosPitch = Math.cos(pitch);
@@ -63,7 +64,7 @@ export function OrbitCamera({
       camera.lookAt(center);
       camera.updateProjectionMatrix();
     }
-  }, [camera, cameraRadiusScale, center, radius, rotationX, rotationY, size.height, size.width]);
+  }, [camera, cameraRadiusScale, center, fitMargin, radius, rotationX, rotationY, size.height, size.width]);
 
   return null;
 }

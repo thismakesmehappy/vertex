@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { App } from '../../src/App';
 
@@ -22,6 +22,20 @@ const VALID_INDEXED_VTX_FILE = `!format vertex-ascii 1.0
 0 0.8 0
 !indices
 0 1 2`;
+
+const INVALID_INDEXED_VTX_FILE = `!format vertex-ascii 1.0
+!attribute vertex3
+!faces triangles
+!end_header
+0 0 0
+0.8 0 0
+0 0.8 0
+!indices
+0 1 9`;
+
+const INVALID_GLTF_FILE = `{
+  "asset": { "version": "2.0" }
+}`;
 
 describe('App integration', () => {
   it('loads VTX file and updates source indicator', async () => {
@@ -113,5 +127,41 @@ describe('App integration', () => {
     expect(screen.getByText('Status and Diagnostics')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Status' }));
     expect(screen.queryByText('Status and Diagnostics')).not.toBeInTheDocument();
+  });
+
+  it('jumps to source line from diagnostics with exact mapping', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const fileInput = screen.getByLabelText('Mesh File');
+    const file = new File([INVALID_INDEXED_VTX_FILE], 'invalid.vtx', { type: 'text/plain' });
+    await user.upload(fileInput, file);
+
+    await user.click(screen.getByRole('button', { name: 'Status' }));
+    const diagMessage = await screen.findByText(/Index out of range: 9/);
+    const diagButton = diagMessage.closest('button');
+    expect(diagButton).not.toBeNull();
+    await user.click(diagButton as HTMLButtonElement);
+
+    expect(screen.getByText(/Jumped to line 9 from diagnostic VTX-GEO-001\./)).toBeInTheDocument();
+    const editor = screen.getByLabelText('Editor') as HTMLTextAreaElement;
+    await waitFor(() => expect(editor.selectionStart).toBeGreaterThan(0));
+  });
+
+  it('marks diagnostic line jumps as approximate for glTF mapping', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const fileInput = screen.getByLabelText('Mesh File');
+    const file = new File([INVALID_GLTF_FILE], 'invalid.gltf', { type: 'application/json' });
+    await user.upload(fileInput, file);
+
+    await user.click(screen.getByRole('button', { name: 'Status' }));
+    const diagMessage = await screen.findByText(/glTF does not contain buffers\./);
+    const diagButton = diagMessage.closest('button');
+    expect(diagButton).not.toBeNull();
+    await user.click(diagButton as HTMLButtonElement);
+
+    expect(screen.getByText(/Jumped to line 1 from diagnostic VTX-HDR-001 \(approximate mapping\)\./)).toBeInTheDocument();
   });
 });

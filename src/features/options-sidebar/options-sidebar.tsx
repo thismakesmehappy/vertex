@@ -9,7 +9,6 @@ import {
   Pipette,
   SlidersHorizontal,
   Square,
-  Triangle,
   TriangleAlert
 } from 'lucide-react';
 import { Button } from '../../components/ui/button';
@@ -234,11 +233,11 @@ function DebugControls({
   onDebugHighlightDegeneratesChange,
   onClearDebug
 }: DebugControlsProps): JSX.Element {
+  const debugInspect = debugShowVertexIndices || debugShowFaceIndices;
   const debugGroupValue = [
     debugWireframe ? 'wireframe' : '',
     debugWireframeOnly ? 'wireframe-only' : '',
-    debugShowVertexIndices ? 'vertex' : '',
-    debugShowFaceIndices ? 'face' : '',
+    debugInspect ? 'inspect' : '',
     debugHighlightOrphans ? 'orphans' : '',
     debugHighlightDegenerates ? 'degenerates' : ''
   ].filter((value) => value.length > 0);
@@ -258,10 +257,11 @@ function DebugControls({
         onValueChange={(values) => {
           const next = new Set(values);
           const nextWireframe = next.has('wireframe');
+          const nextInspect = next.has('inspect');
           onDebugWireframeChange(nextWireframe);
           onDebugWireframeOnlyChange(nextWireframe && next.has('wireframe-only'));
-          onDebugShowVertexIndicesChange(next.has('vertex'));
-          onDebugShowFaceIndicesChange(next.has('face') && hasIndexedFaces);
+          onDebugShowVertexIndicesChange(nextInspect && hasIndexedFaces);
+          onDebugShowFaceIndicesChange(nextInspect);
           onDebugHighlightOrphansChange(next.has('orphans'));
           onDebugHighlightDegeneratesChange(next.has('degenerates'));
         }}
@@ -270,8 +270,7 @@ function DebugControls({
         {[
           { value: 'wireframe', label: 'Wireframe', icon: Grid3x3, disabled: false },
           { value: 'wireframe-only', label: 'Wireframe Only', icon: Square, disabled: !debugWireframe },
-          { value: 'vertex', label: 'Vertex Labels', icon: Circle, disabled: false },
-          { value: 'face', label: 'Face Labels', icon: Triangle, disabled: !hasIndexedFaces },
+          { value: 'inspect', label: 'Inspect', icon: Circle, disabled: false },
           { value: 'orphans', label: 'Orphans', icon: Focus, disabled: false },
           { value: 'degenerates', label: 'Degenerates', icon: TriangleAlert, disabled: false }
         ].map((option) => {

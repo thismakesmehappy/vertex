@@ -7,6 +7,7 @@ import { Label } from '../../components/ui/label';
 import { NativeSelect, NativeSelectOption } from '../../components/ui/native-select';
 import { ScrollArea } from '../../components/ui/scroll-area';
 import { Toggle } from '../../components/ui/toggle';
+import type { DebugLineImpact } from '../viewer-types';
 const SourceCodeEditor = lazy(async () => {
   const module = await import('../../components/source-code-editor');
   return { default: module.SourceCodeEditor };
@@ -64,7 +65,10 @@ type SourceWorkspacePanelProps = {
   onLoadFullEditor: () => void;
   editorText: string;
   onEditorTextChange: (value: string) => void;
+  onEditorCursorLineChange: (line: number | null) => void;
   editorJumpRequest: { line: number; token: number } | null;
+  editorSelectionIndicator: { label: string; line: number | null; confidence: 'exact' | 'approximate' | 'unavailable' } | null;
+  lineImpact: DebugLineImpact | null;
 };
 
 export function SourceWorkspacePanel({
@@ -112,7 +116,10 @@ export function SourceWorkspacePanel({
   onLoadFullEditor,
   editorText,
   onEditorTextChange,
-  editorJumpRequest
+  onEditorCursorLineChange,
+  editorJumpRequest,
+  editorSelectionIndicator,
+  lineImpact
 }: SourceWorkspacePanelProps): JSX.Element {
   return (
     <aside className="shrink-0 border-r border-border bg-card" style={{ width }}>
@@ -331,6 +338,19 @@ export function SourceWorkspacePanel({
               <CardTitle className="text-sm">Editor</CardTitle>
             </CardHeader>
             <CardContent className="space-y-2 p-3 pt-0">
+              {editorSelectionIndicator ? (
+                <p className="text-[11px] text-muted-foreground">
+                  Selected: {editorSelectionIndicator.label}
+                  {editorSelectionIndicator.line ? ` -> line ${editorSelectionIndicator.line}` : ' -> line unavailable'}
+                  {editorSelectionIndicator.confidence === 'approximate' ? ' (approx)' : ''}
+                </p>
+              ) : null}
+              {lineImpact ? (
+                <p className="text-[11px] text-muted-foreground">
+                  Cursor line {lineImpact.line}: {lineImpact.vertexCount} vertex{lineImpact.vertexCount === 1 ? '' : 'es'} and{' '}
+                  {lineImpact.faceCount} face{lineImpact.faceCount === 1 ? '' : 's'} impacted
+                </p>
+              ) : null}
               {isLargeSourceDeferred ? (
                 <Alert>
                   <AlertTitle>Large File Mode</AlertTitle>
@@ -356,6 +376,7 @@ export function SourceWorkspacePanel({
                     ariaLabel="Editor"
                     value={editorText}
                     onChange={onEditorTextChange}
+                    onCursorLineChange={onEditorCursorLineChange}
                     jumpToLineRequest={editorJumpRequest}
                   />
                 </Suspense>
